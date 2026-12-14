@@ -2,17 +2,13 @@ zapux
 =====
 
 This repository is zapux, the Linux implementation of zapOS, a framework
-for agent-driven OS policy evolution. An agent (or a person, or a script)
+for agent-driven OS policy evolution. An agent (or a developer)
 observes kernel behaviour through OQueues, typed streams of kernel events,
 and proposes replacement policies, as eBPF programs or kernel modules, for
 curated kernel decisions (replaceable functions: readahead, page
-eviction, scheduling, ...). The kernel gates eBPF policies: a reachability
-check at attach time refuses replacements that can write protected kernel
-state, the order rule refuses rewriters and actions that can change an
-order-sensitive set, and guards check decisions and revoke a policy that
-breaks its bounds. A policy can be revoked at any time; the kernel then
-falls back to the default and resets the state the policy could have
-written.
+eviction, scheduling, ...). zapOS allows evolution to occur at runtime with
+only a small amount of trusted code that needs to be audited to ensure
+safety.
 
 Where to start
 --------------
