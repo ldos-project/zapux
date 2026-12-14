@@ -1,0 +1,134 @@
+should_reclaim_retry: decision-only replaceable should_reclaim_retry_decision (livepatch)
+
+Splits the retry decision out of should_reclaim_retry(): the
+whole-function replaceable reaches protected sets (mm_buddy, through
+unreserve_highatomic_pageblock), so eBPF replacements of it are refused. The
+new replaceable should_reclaim_retry_decision(gfp_mask, order, ac,
+alloc_flags, no_progress_loops) says whether another round of direct
+reclaim is viable (default: a zone could meet its min watermark with all
+its reclaimable pages); should_reclaim_retry() still counts the rounds,
+gives up after MAX_RECLAIM_RETRIES whatever the decision, sleeps, and
+exhausts the highatomic reserve before OOM. For a policy that goes to OOM
+earlier (latency) or keeps reclaiming longer within the bound.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/should_reclaim_retry.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 4f78c7eff617..eaa04248b773 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -4685,6 +4685,60 @@ bool gfp_pfmemalloc_allowed(gfp_t gfp_mask)
+ 	return !!__gfp_pfmemalloc_flags(gfp_mask);
+ }
+ 
++/*
++ * Replaceable: whether a retry of direct reclaim is viable for the
++ * allocation, after @no_progress_loops reclaim rounds in a row without
++ * progress (at most MAX_RECLAIM_RETRIES), or the allocator goes on to the
++ * OOM path. By default, if a zone of the allocation could meet its min
++ * watermark with all its reclaimable pages reclaimed. A pure decision:
++ * should_reclaim_retry() counts the rounds, gives up after
++ * MAX_RECLAIM_RETRIES whatever the decision, so that the allocation
++ * fails in the end, and exhausts the highatomic reserve before OOM.
++ * Called in process context without locks: replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, should_reclaim_retry_decision, bool,
++		     gfp_t, gfp_mask, unsigned int, order,
++		     struct alloc_context *, ac, int, alloc_flags,
++		     int, no_progress_loops)
++{
++	struct zone *zone;
++	struct zoneref *z;
++
++	/*
++	 * Keep reclaiming pages while there is a chance this will lead
++	 * somewhere.  If none of the target zones can satisfy our allocation
++	 * request even if all reclaimable pages are considered then we are
++	 * screwed and have to go OOM.
++	 */
++	for_each_zone_zonelist_nodemask(zone, z, ac->zonelist,
++				ac->highest_zoneidx, ac->nodemask) {
++		unsigned long available;
++		unsigned long reclaimable;
++		unsigned long min_wmark = min_wmark_pages(zone);
++		bool wmark;
++
++		if (cpusets_enabled() &&
++			(alloc_flags & ALLOC_CPUSET) &&
++			!__cpuset_zone_allowed(zone, gfp_mask))
++				continue;
++
++		available = reclaimable = zone_reclaimable_pages(zone);
++		available += zone_page_state_snapshot(zone, NR_FREE_PAGES);
++
++		/*
++		 * Would the allocation succeed if we reclaimed all
++		 * reclaimable pages?
++		 */
++		wmark = __zone_watermark_ok(zone, order, min_wmark,
++				ac->highest_zoneidx, alloc_flags, available);
++		trace_reclaim_retry_zone(z, order, reclaimable,
++				available, min_wmark, no_progress_loops, wmark);
++		if (wmark)
++			return true;
++	}
++	return false;
++}
++
+ /*
+  * Checks whether it makes sense to retry the reclaim to make a forward progress
+  * for the given allocation request.
+@@ -4706,8 +4760,6 @@ ZAPOS_REPLACEABLE_FN(static inline, should_reclaim_retry, bool,
+ 		     struct alloc_context *, ac, int, alloc_flags,
+ 		     bool, did_some_progress, int *, no_progress_loops)
+ {
+-	struct zone *zone;
+-	struct zoneref *z;
+ 	bool ret = false;
+ 
+ 	/*
+@@ -4723,41 +4775,8 @@ ZAPOS_REPLACEABLE_FN(static inline, should_reclaim_retry, bool,
+ 	if (*no_progress_loops > MAX_RECLAIM_RETRIES)
+ 		goto out;
+ 
+-
+-	/*
+-	 * Keep reclaiming pages while there is a chance this will lead
+-	 * somewhere.  If none of the target zones can satisfy our allocation
+-	 * request even if all reclaimable pages are considered then we are
+-	 * screwed and have to go OOM.
+-	 */
+-	for_each_zone_zonelist_nodemask(zone, z, ac->zonelist,
+-				ac->highest_zoneidx, ac->nodemask) {
+-		unsigned long available;
+-		unsigned long reclaimable;
+-		unsigned long min_wmark = min_wmark_pages(zone);
+-		bool wmark;
+-
+-		if (cpusets_enabled() &&
+-			(alloc_flags & ALLOC_CPUSET) &&
+-			!__cpuset_zone_allowed(zone, gfp_mask))
+-				continue;
+-
+-		available = reclaimable = zone_reclaimable_pages(zone);
+-		available += zone_page_state_snapshot(zone, NR_FREE_PAGES);
+-
+-		/*
+-		 * Would the allocation succeed if we reclaimed all
+-		 * reclaimable pages?
+-		 */
+-		wmark = __zone_watermark_ok(zone, order, min_wmark,
+-				ac->highest_zoneidx, alloc_flags, available);
+-		trace_reclaim_retry_zone(z, order, reclaimable,
+-				available, min_wmark, *no_progress_loops, wmark);
+-		if (wmark) {
+-			ret = true;
+-			break;
+-		}
+-	}
++	ret = should_reclaim_retry_decision(gfp_mask, order, ac, alloc_flags,
++					    *no_progress_loops);
+ 
+ 	/*
+ 	 * Memory allocation/reclaim might be called from a WQ context and the

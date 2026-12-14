@@ -1,0 +1,86 @@
+__alloc_frozen_pages_noprof: decision-only replaceable alloc_pages_decision (livepatch)
+
+Splits the fast-path flags out of __alloc_frozen_pages_noprof(): the
+whole-function replaceable writes the buddy allocator (mm_buddy), so eBPF
+replacements of it are refused. The new replaceable alloc_pages_decision(gfp,
+order, ac, alloc_flags) returns the first attempt's allocation flags
+(default: fragmentation avoidance, kswapd wakeups if gfp allows); the
+allocator takes only the watermark, ALLOC_NOFRAGMENT and ALLOC_KSWAPD (the
+last only with __GFP_KSWAPD_RECLAIM) from it and allocates. Rewriting the
+request itself (gfp, order, node, nodemask) is an arg-rewriter of
+__alloc_frozen_pages_noprof, which eBPF may attach already. For a policy
+that trades fragmentation for fast-path success, or picks the watermark
+per request.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/__alloc_frozen_pages_noprof.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 4f78c7eff617..d17f00555f42 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -5335,6 +5335,38 @@ unsigned long alloc_pages_bulk_noprof(gfp_t gfp, int preferred_nid,
+ EXPORT_SYMBOL_GPL(alloc_pages_bulk_noprof);
+ ZAPOS_WRITES(mm_buddy, alloc_pages_bulk_noprof);
+ 
++/*
++ * The allocation flags of the fast path that alloc_pages_decision() may
++ * choose: the watermark, fragmentation avoidance and waking kswapd.
++ */
++#define ALLOC_DECISION_FLAGS	(ALLOC_WMARK_MASK | ALLOC_NOFRAGMENT | \
++				 ALLOC_KSWAPD)
++
++/*
++ * Replaceable: the allocation flags of the first, fast-path attempt of an
++ * allocation of 2^@order pages for @gfp (after current_gfp_context()) in
++ * @ac, from the @alloc_flags the request maps to. By default, @alloc_flags
++ * with fragmentation avoidance until all local zones are considered and,
++ * if @gfp allows it, waking kswapd. A pure decision: the allocator takes
++ * only the watermark (ALLOC_WMARK_*), ALLOC_NOFRAGMENT and ALLOC_KSWAPD
++ * from it, the last only if @gfp has __GFP_KSWAPD_RECLAIM, makes the
++ * attempt and, if it fails, goes on to the slowpath, whose flags are its
++ * own. The request itself (gfp, order, node, nodemask) is
++ * __alloc_frozen_pages_noprof()'s to rewrite (arg-rewriters). Called in any
++ * context the gfp mask permits: replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, alloc_pages_decision, unsigned int,
++		     gfp_t, gfp, unsigned int, order,
++		     struct alloc_context *, ac, unsigned int, alloc_flags)
++{
++	/*
++	 * Forbid the first pass from falling back to types that fragment
++	 * memory until all local zones are considered.
++	 */
++	return alloc_flags |
++	       alloc_flags_nofragment(zonelist_zone(ac->preferred_zoneref), gfp);
++}
++
+ /*
+  * This is the 'heart' of the zoned buddy allocator.
+  *
+@@ -5349,7 +5381,7 @@ ZAPOS_REPLACEABLE_FN(, __alloc_frozen_pages_noprof, struct page *, gfp_t, gfp,
+ 		     nodemask_t *, nodemask)
+ {
+ 	struct page *page;
+-	unsigned int alloc_flags = ALLOC_WMARK_LOW;
++	unsigned int alloc_flags = ALLOC_WMARK_LOW, decided;
+ 	gfp_t alloc_gfp; /* The gfp_t that was actually used for allocation */
+ 	struct alloc_context ac = { };
+ 
+@@ -5374,11 +5406,11 @@ ZAPOS_REPLACEABLE_FN(, __alloc_frozen_pages_noprof, struct page *, gfp_t, gfp,
+ 			&alloc_gfp, &alloc_flags))
+ 		return NULL;
+ 
+-	/*
+-	 * Forbid the first pass from falling back to types that fragment
+-	 * memory until all local zones are considered.
+-	 */
+-	alloc_flags |= alloc_flags_nofragment(zonelist_zone(ac.preferred_zoneref), gfp);
++	decided = alloc_pages_decision(gfp, order, &ac, alloc_flags);
++	/* __GFP_KSWAPD_RECLAIM is ALLOC_KSWAPD; see alloc_flags_nofragment(). */
++	decided &= ALLOC_DECISION_FLAGS & (~ALLOC_KSWAPD |
++		   (__force unsigned int)(gfp & __GFP_KSWAPD_RECLAIM));
++	alloc_flags = (alloc_flags & ~ALLOC_DECISION_FLAGS) | decided;
+ 
+ 	/* First allocation attempt */
+ 	page = get_page_from_freelist(alloc_gfp, order, alloc_flags, &ac);

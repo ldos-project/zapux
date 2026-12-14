@@ -1,0 +1,42 @@
+Livepatches that add replaceable functions (and other OQueue annotations)
+to a running kernel, and the tools that build and check them.
+Documentation/trace/oqueue.rst, "Replaceable functions added by livepatch"
+and its "Livepatch requirements", describes them; read the requirements
+before planning on a livepatch: it must be built in the exact source and
+build tree of the running kernel (same sources, .config, compiler and
+build products), with CONFIG_LIVEPATCH, CONFIG_KLP_BUILD, an objtool with
+klp support (libxxhash) and BTF; a build takes about 10 to 15 minutes and
+the tree about 6 GB; the module is trusted native code that root loads
+after a person approves it, and the kernel does not check eBPF
+replacements of the replaceables it adds (check.py and check-patch.py do).
+
+  build.sh            klp-build of one patch, then the kernel to boot with
+                      it (run from anywhere; works in the source tree).
+                      Give it one patch per run: klp-build cleans the tree
+                      for each, so only the last module of several survives.
+                      OQUEUE_CHECK_PATCH=1 (or warn) runs check-patch.py
+                      first and, with CONFIG_ZAPOS_REACH, its --reach check
+                      after klp-build.
+  check-patch.py      whether a patch is only a mechanical signature-to-macro
+                      rewrite (or a verbatim move); with --reach BUILD, the
+                      reachability verdicts of the replaceables it adds.
+  ra-max.patch        makes ractl_max_pages (the readahead maximum)
+                      replaceable; tools/oqueue/bpf/ra_max.bpf.c replaces it
+                      and tools/oqueue/vm-test/livepatch-bpf.sh tests it.
+  decision-split/     patches that split a decision-only replaceable out of a
+                      function whose eBPF replacements the reachability rule
+                      refuses (see decision-split/README).
+  test-new-exports.py, test-strong-annotation.py
+                      regression tests of objtool's klp diff for what these
+                      patches need (new exports; a function made strongly
+                      observable with nothing else changed).
+
+Typical use, from the source tree the running kernel was built from:
+
+  OQUEUE_CHECK_PATCH=1 tools/oqueue/livepatch/build.sh PATCH
+  scripts/zapos/check.py --reach . PATCH
+  # boot the arch/x86/boot/bzImage it built (if not already running the
+  # kernel of an earlier run of this tree), then, as root:
+  insmod livepatch-<patch>.ko
+  # 0 once every task runs the patched code; '-' in the name becomes '_'
+  cat /sys/kernel/livepatch/livepatch_<patch>/transition

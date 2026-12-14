@@ -1,0 +1,155 @@
+Decision split of ext4_mb_measure_extent() (fs/ext4/mballoc.c) for eBPF
+replacements. The built-in replaceable ext4_mb_measure_extent stores the
+best extent, marks it used and preallocates (ext4_mb_use_best_found() ->
+ext4_mb_new_group_pa(), the protected set fs_ext4_mb_prealloc), so the ZAPOS
+reachability rule refuses eBPF replacements of it. This livepatch adds the
+replaceable ext4_mb_extent_better(ac, ex), the comparison alone: it returns
+EXT4_MB_EXTENT_SKIP (0), _BEST (1, take @ex as the best so far) or _USE
+(2, take it and allocate it now; the default for EXT4_MB_HINT_FIRST and an
+exact fit) and writes nothing; ext4_mb_measure_extent()'s default applies
+the verdict (another value is taken as _SKIP). An eBPF policy that changes
+which free extent the allocator keeps replaces ext4_mb_extent_better
+(struct oqueue_replacement_ext4_mb_extent_better,
+int replace(struct ext4_allocation_context *, struct ext4_free_extent *));
+it is called with the group locked and must not sleep.
+Build and load: tools/oqueue/livepatch/build.sh <this patch>.
+
+diff --git a/fs/ext4/mballoc.c b/fs/ext4/mballoc.c
+index e583b0347d33..26c6b4dd9cd1 100644
+--- a/fs/ext4/mballoc.c
++++ b/fs/ext4/mballoc.c
+@@ -2391,16 +2391,78 @@ static void ext4_mb_set_best(struct ext4_allocation_context *ac,
+ 		       ex->fe_len, ac->ac_g_ex.fe_len);
+ }
+ 
++/* What ext4_mb_measure_extent() does with a free extent it found. */
++enum {
++	EXT4_MB_EXTENT_SKIP,	/* keep the best extent so far */
++	EXT4_MB_EXTENT_BEST,	/* take it as the best so far, scan on */
++	EXT4_MB_EXTENT_USE,	/* take it as the best, allocate it now */
++};
++
++/*
++ * Replaceable: whether the free extent @ex that the scan found for @ac is
++ * better than @ac's best so far, ac->ac_b_ex: EXT4_MB_EXTENT_SKIP, _BEST,
++ * or _USE to also stop the scan and allocate it. The decision of
++ * ext4_mb_measure_extent(), without its effects: the kernel stores the
++ * extent, marks it used and makes the preallocation. Called with the
++ * group locked: replacements must not sleep. Any value is safe: the kernel
++ * found @ex free in the group's bitmap, and mb_mark_used() checks it
++ * again; another value is taken as _SKIP. A replacement that skips every
++ * extent makes the allocation fail with -ENOSPC.
++ */
++ZAPOS_REPLACEABLE_FN(static, ext4_mb_extent_better, int,
++		     struct ext4_allocation_context *, ac,
++		     struct ext4_free_extent *, ex)
++{
++	struct ext4_free_extent *bex = &ac->ac_b_ex;
++	struct ext4_free_extent *gex = &ac->ac_g_ex;
++
++	/*
++	 * The special case - take what you catch first
++	 */
++	if (unlikely(ac->ac_flags & EXT4_MB_HINT_FIRST))
++		return EXT4_MB_EXTENT_USE;
++
++	/*
++	 * Let's check whether the chuck is good enough
++	 */
++	if (ex->fe_len == gex->fe_len)
++		return EXT4_MB_EXTENT_USE;
++
++	/*
++	 * If this is first found extent, just store it in the context
++	 */
++	if (bex->fe_len == 0)
++		return EXT4_MB_EXTENT_BEST;
++
++	/*
++	 * If new found extent is better, store it in the context
++	 */
++	if (bex->fe_len < gex->fe_len) {
++		/* if the request isn't satisfied, any found extent
++		 * larger than previous best one is better */
++		if (ex->fe_len > bex->fe_len)
++			return EXT4_MB_EXTENT_BEST;
++	} else if (ex->fe_len > gex->fe_len) {
++		/* if the request is satisfied, then we try to find
++		 * an extent that still satisfy the request, but is
++		 * smaller than previous one */
++		if (ex->fe_len < bex->fe_len)
++			return EXT4_MB_EXTENT_BEST;
++	}
++
++	return EXT4_MB_EXTENT_SKIP;
++}
++
+ /*
+  * Replaceable, producing each new best extent as the ext4_mb_best_extent
+  * defined OQueue. Called with the group locked: replacements must not sleep.
++ * Whether @ex is better is ext4_mb_extent_better()'s decision.
+  */
+ ZAPOS_REPLACEABLE_FN_VOID(static, ext4_mb_measure_extent,
+ 			  struct ext4_allocation_context *, ac,
+ 			  struct ext4_free_extent *, ex, struct ext4_buddy *, e4b)
+ {
+-	struct ext4_free_extent *bex = &ac->ac_b_ex;
+-	struct ext4_free_extent *gex = &ac->ac_g_ex;
++	bool first = ac->ac_b_ex.fe_len == 0;
+ 
+ 	BUG_ON(ex->fe_len <= 0);
+ 	BUG_ON(ex->fe_len > EXT4_CLUSTERS_PER_GROUP(ac->ac_sb));
+@@ -2410,46 +2472,17 @@ ZAPOS_REPLACEABLE_FN_VOID(static, ext4_mb_measure_extent,
+ 	ac->ac_found++;
+ 	ac->ac_cX_found[ac->ac_criteria]++;
+ 
+-	/*
+-	 * The special case - take what you catch first
+-	 */
+-	if (unlikely(ac->ac_flags & EXT4_MB_HINT_FIRST)) {
++	switch (ext4_mb_extent_better(ac, ex)) {
++	case EXT4_MB_EXTENT_USE:
+ 		ext4_mb_set_best(ac, ex);
+ 		ext4_mb_use_best_found(ac, e4b);
+ 		return;
+-	}
+-
+-	/*
+-	 * Let's check whether the chuck is good enough
+-	 */
+-	if (ex->fe_len == gex->fe_len) {
++	case EXT4_MB_EXTENT_BEST:
+ 		ext4_mb_set_best(ac, ex);
+-		ext4_mb_use_best_found(ac, e4b);
+-		return;
+-	}
+-
+-	/*
+-	 * If this is first found extent, just store it in the context
+-	 */
+-	if (bex->fe_len == 0) {
+-		ext4_mb_set_best(ac, ex);
+-		return;
+-	}
+-
+-	/*
+-	 * If new found extent is better, store it in the context
+-	 */
+-	if (bex->fe_len < gex->fe_len) {
+-		/* if the request isn't satisfied, any found extent
+-		 * larger than previous best one is better */
+-		if (ex->fe_len > bex->fe_len)
+-			ext4_mb_set_best(ac, ex);
+-	} else if (ex->fe_len > gex->fe_len) {
+-		/* if the request is satisfied, then we try to find
+-		 * an extent that still satisfy the request, but is
+-		 * smaller than previous one */
+-		if (ex->fe_len < bex->fe_len)
+-			ext4_mb_set_best(ac, ex);
++		/* The first extent found is only stored. */
++		if (first)
++			return;
++		break;
+ 	}
+ 
+ 	ext4_mb_check_limits(ac, e4b, 0);

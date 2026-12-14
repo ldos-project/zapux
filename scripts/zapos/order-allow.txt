@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0
+# Reviewed exceptions to the order rule of scripts/zapos/reach.py.
+#
+#   rewrite <arg-rewritable> <set>     [# why]
+#   action  <replaceable>    <set>     [# why]
+#
+# An eBPF arg-rewriter of <arg-rewritable> (each replaceable is one), or
+# the action an eBPF replacement of the replaceable of actions
+# <replaceable> returns, may not influence the order of a set declared
+# ZAPOS_ORDER_SEMANTICORDER: the kernel refuses it if a function the
+# rewritten arguments or the action flow into reaches a writer of such a
+# set (or an unresolved indirect call, which fails closed). A line here
+# excuses one pair, after a review that shows the arguments or the action
+# cannot change that set's order (say what bounds them). FREE and DERIVED
+# sets need no entry. reach.py warns about a malformed line; the table is
+# rebuilt at every link of vmlinux, so a change here is in the next one.

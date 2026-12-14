@@ -1,0 +1,92 @@
+shrink_node: decision-only replaceable shrink_node_decision (livepatch)
+
+Splits the per-memcg choice out of shrink_node(): the whole-function
+replaceable shrink_node reaches protected sets (mm_isolated, through
+shrink_lruvec), so eBPF replacements of it are refused. The new replaceable
+shrink_node_decision(lruvec, memcg, sc) returns SHRINK_NODE_RECLAIM or
+SHRINK_NODE_SKIP for each memcg's lruvec of a reclaim pass (default: the
+memory.low rule); shrink_node_memcgs() keeps memory.min, the
+memcg_low_skipped bookkeeping, the MEMCG_LOW event and the reclaim itself.
+For a policy that favours or shields cgroups in reclaim; skipping a whole
+pass is the built-in shrink_node_skip, how much to scan get_scan_count.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/shrink_node.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index aa12e8aea641..db227ebed8be 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -6372,6 +6372,36 @@ ZAPOS_REPLACEABLE_FN(static inline, should_continue_reclaim, bool,
+ 	return inactive_lru_pages > pages_for_compaction;
+ }
+ 
++enum { SHRINK_NODE_RECLAIM, SHRINK_NODE_SKIP };
++
++/*
++ * Replaceable: whether one reclaim pass of shrink_node() reclaims from
++ * @memcg's @lruvec (SHRINK_NODE_RECLAIM) or skips it (SHRINK_NODE_SKIP),
++ * at sc->priority, for direct reclaim, kswapd, node reclaim and memcg
++ * reclaim of sc->target_mem_cgroup. The default respects memory.low as long
++ * as sc->memcg_low_reclaim is not set. A pure decision: the kernel makes
++ * the change, and keeps memory.min (a memcg below it is never reclaimed
++ * from, whatever the decision), records skipped memory.low protection in
++ * sc->memcg_low_skipped and counts MEMCG_LOW events. Any value other than
++ * SHRINK_NODE_RECLAIM skips. How much to scan is get_scan_count(). Called
++ * in process context without locks: replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, shrink_node_decision, int,
++		     struct lruvec *, lruvec, struct mem_cgroup *, memcg,
++		     struct scan_control *, sc)
++{
++	/*
++	 * Soft protection.
++	 * Respect the protection only as long as
++	 * there is an unprotected supply
++	 * of reclaimable memory from other cgroups.
++	 */
++	if (mem_cgroup_below_low(sc->target_mem_cgroup, memcg) &&
++	    !sc->memcg_low_reclaim)
++		return SHRINK_NODE_SKIP;
++	return SHRINK_NODE_RECLAIM;
++}
++
+ static void shrink_node_memcgs(pg_data_t *pgdat, struct scan_control *sc)
+ {
+ 	struct mem_cgroup *target_memcg = sc->target_mem_cgroup;
+@@ -6398,6 +6428,7 @@ static void shrink_node_memcgs(pg_data_t *pgdat, struct scan_control *sc)
+ 		struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
+ 		unsigned long reclaimed;
+ 		unsigned long scanned;
++		bool low;
+ 
+ 		/*
+ 		 * This loop can become CPU-bound when target memcgs
+@@ -6415,19 +6446,16 @@ static void shrink_node_memcgs(pg_data_t *pgdat, struct scan_control *sc)
+ 			 * If there is no reclaimable memory, OOM.
+ 			 */
+ 			continue;
+-		} else if (mem_cgroup_below_low(target_memcg, memcg)) {
+-			/*
+-			 * Soft protection.
+-			 * Respect the protection only as long as
+-			 * there is an unprotected supply
+-			 * of reclaimable memory from other cgroups.
+-			 */
+-			if (!sc->memcg_low_reclaim) {
++		}
++		low = mem_cgroup_below_low(target_memcg, memcg);
++		if (shrink_node_decision(lruvec, memcg, sc) !=
++		    SHRINK_NODE_RECLAIM) {
++			if (low && !sc->memcg_low_reclaim)
+ 				sc->memcg_low_skipped = 1;
+-				continue;
+-			}
+-			memcg_memory_event(memcg, MEMCG_LOW);
++			continue;
+ 		}
++		if (low)
++			memcg_memory_event(memcg, MEMCG_LOW);
+ 
+ 		reclaimed = sc->nr_reclaimed;
+ 		scanned = sc->nr_scanned;

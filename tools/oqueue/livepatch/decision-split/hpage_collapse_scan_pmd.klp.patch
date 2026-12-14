@@ -1,0 +1,60 @@
+hpage_collapse_scan_pmd: decision-only replaceable hpage_collapse_scan_decision (livepatch)
+
+Splits the collapse decision out of hpage_collapse_scan_pmd(): the
+whole-function replaceable reaches protected sets (mm_isolated, through
+collapse_huge_page), so eBPF replacements of it are refused. The new
+replaceable hpage_collapse_scan_decision(vma, start_addr, cc, none_or_zero,
+unmapped, referenced) says whether a range whose PTEs all passed the scan's
+hard checks is collapsed (default: khugepaged's young-PTE rule);
+hpage_collapse_scan_pmd() collapses or returns SCAN_LACK_REFERENCED_PAGE.
+For a policy that collapses by its own hotness or per-process criteria.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/hpage_collapse_scan_pmd.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/khugepaged.c b/mm/khugepaged.c
+index b7b82bea7701..3a8cba6570e5 100644
+--- a/mm/khugepaged.c
++++ b/mm/khugepaged.c
+@@ -1326,6 +1326,29 @@ static enum scan_result collapse_huge_page(struct mm_struct *mm, unsigned long a
+ 	return result;
+ }
+ 
++/*
++ * Replaceable: whether to collapse the anonymous huge-page-sized range at
++ * @start_addr of @vma into a THP, once hpage_collapse_scan_pmd() found
++ * every PTE in it collapsible (for khugepaged, at most
++ * khugepaged_max_ptes_shared shared): @none_or_zero none or zero-page PTEs (at
++ * most khugepaged_max_ptes_none for khugepaged), @unmapped swap entries
++ * and @referenced young ones. By default, for khugepaged
++ * (cc->is_khugepaged), if a PTE is young, and half of all PTEs if some
++ * are swapped out; always for MADV_COLLAPSE. A pure decision: the scan
++ * collapses the range or, if not, returns SCAN_LACK_REFERENCED_PAGE.
++ * Called with the PTE table locked and the mmap_lock held for reading:
++ * replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, hpage_collapse_scan_decision, bool,
++		     struct vm_area_struct *, vma, unsigned long, start_addr,
++		     struct collapse_control *, cc, int, none_or_zero,
++		     int, unmapped, int, referenced)
++{
++	return !(cc->is_khugepaged &&
++		 (!referenced ||
++		  (unmapped && referenced < HPAGE_PMD_NR / 2)));
++}
++
+ /*
+  * Replaceable: scan the PTEs of an anonymous huge-page-sized range and
+  * collapse them if they qualify. Called with mmap_lock held for reading,
+@@ -1483,9 +1506,8 @@ ZAPOS_REPLACEABLE_FN(static, hpage_collapse_scan_pmd, enum scan_result,
+ 		     mmu_notifier_test_young(vma->vm_mm, addr)))
+ 			referenced++;
+ 	}
+-	if (cc->is_khugepaged &&
+-		   (!referenced ||
+-		    (unmapped && referenced < HPAGE_PMD_NR / 2))) {
++	if (!hpage_collapse_scan_decision(vma, start_addr, cc, none_or_zero,
++					  unmapped, referenced)) {
+ 		result = SCAN_LACK_REFERENCED_PAGE;
+ 	} else {
+ 		result = SCAN_SUCCEED;

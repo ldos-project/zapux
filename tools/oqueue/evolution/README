@@ -1,0 +1,30 @@
+An evolution-style experiment on zapux: a long-running workload keeps
+running while candidate readahead policies are installed, measured against
+a fresh baseline, and revoked underneath it, with guards installed once for
+the whole run. The tutorial is Documentation/trace/oqueue-evolution.rst.
+
+  evo_workload.c       toy workload: sequential and short-run phases over a
+                       cold file or block device; per-second throughput and
+                       read-latency percentiles; -m publishes them to a BPF map
+  evo_cand.bpf.c       candidates of the policy "evo" (evo_double, evo_half,
+                       and the deliberately bad evo_tiny and evo_huge)
+  evo_adapt.bpf.c      a policy that warms up with an observer member, then
+                       proposes (evo_adapt, and evo_b_adapt named "evo_b")
+  evo_ra_guard.bpf.c   decision guard of ra_window
+  evo_slo_guard.bpf.c  observer and periodic guards of the policy name "evo"
+  evolve.sh            the driver: baseline, install, measure, revoke, journal
+
+Build against a kernel build with CONFIG_OQUEUE_BPF and CONFIG_ZAPOS_REACH:
+
+  make -C tools/oqueue/bpf KDIR=<build> LIBBPF_SRC=$PWD/tools/lib/bpf
+  make -C tools/oqueue/evolution KDIR=<build> LIBBPF_SRC=$PWD/tools/lib/bpf
+  scripts/zapos/check.py --reach <build> tools/oqueue/evolution/*.bpf.o
+
+Run on the target, as root, with oqueuefs mounted:
+
+  evolve.sh -w 20 -j journal -l logs /path/to/large/file \
+	evo_double evo_half evo_adapt evo_tiny evo_huge
+
+or in the VM harness, with short windows:
+
+  tools/oqueue/vm-test/run.sh <tree> evolution.sh

@@ -1,0 +1,86 @@
+out_of_memory: decision-only replaceable oom_victim_decision (livepatch)
+
+Splits the victim choice out of out_of_memory(): the whole-function
+replaceable reaches protected sets (kernel_creds through mark_oom_victim,
+default-protected arch code through __mmdrop), so eBPF replacements of it
+are refused. The new replaceable oom_victim_decision(oc), called once the
+notifiers and an exiting current did not resolve the OOM, returns
+OOM_VICTIM_SELECT (kill the highest oom_badness), OOM_VICTIM_CURRENT (kill
+the allocating task) or OOM_VICTIM_NONE (kill nothing, fail); default: the
+vm.oom_kill_allocating_task rule. out_of_memory() kills, marks and reaps,
+kills current only for a global OOM and only if it may be killed, and
+never fails a __GFP_NOFAIL allocation; the replacement sits below it and
+never above __mmdrop. Scoring candidates is the built-in oom_badness.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/out_of_memory.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/oom_kill.c b/mm/oom_kill.c
+index 7b2bba5d5c49..eb86add27414 100644
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -1113,6 +1113,41 @@ int unregister_oom_notifier(struct notifier_block *nb)
+ }
+ EXPORT_SYMBOL_GPL(unregister_oom_notifier);
+ 
++/* Whether the OOM killer may kill current, the allocating task, for @oc. */
++static bool oom_current_killable(struct oom_control *oc)
++{
++	return !is_memcg_oom(oc) && current->mm &&
++	       !oom_unkillable_task(current) &&
++	       oom_cpuset_eligible(current, oc) &&
++	       current->signal->oom_score_adj != OOM_SCORE_ADJ_MIN;
++}
++
++enum { OOM_VICTIM_SELECT, OOM_VICTIM_CURRENT, OOM_VICTIM_NONE };
++
++/*
++ * Replaceable: how out_of_memory() resolves @oc, once neither the OOM
++ * notifiers nor an exiting current did: kill the task with the highest
++ * oom_badness() (OOM_VICTIM_SELECT), kill the allocating task
++ * (OOM_VICTIM_CURRENT), or kill nothing and fail the allocation or charge
++ * (OOM_VICTIM_NONE). By default, the allocating task if
++ * vm.oom_kill_allocating_task is set and it may be killed, else the
++ * highest oom_badness(), the score of each candidate being the
++ * oom_badness replaceable. A pure decision: out_of_memory() kills, marks
++ * the victim and wakes the OOM reaper. It kills current only for a global
++ * OOM, and only if current may be killed (it has an mm, is not a kernel or
++ * init task, may use the OOM's nodes and is not OOM_SCORE_ADJ_MIN), and
++ * fails only allocations that may fail (not __GFP_NOFAIL); otherwise, and
++ * for any other value, it selects by oom_badness(). Called with oom_lock
++ * held: replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, oom_victim_decision, int,
++		     struct oom_control *, oc)
++{
++	if (sysctl_oom_kill_allocating_task && oom_current_killable(oc))
++		return OOM_VICTIM_CURRENT;
++	return OOM_VICTIM_SELECT;
++}
++
+ /**
+  * out_of_memory - kill the "best" process when we run out of memory
+  * @oc: pointer to struct oom_control
+@@ -1169,14 +1204,18 @@ ZAPOS_REPLACEABLE_FN(, out_of_memory, bool, struct oom_control *, oc)
+ 		oc->nodemask = NULL;
+ 	check_panic_on_oom(oc);
+ 
+-	if (!is_memcg_oom(oc) && sysctl_oom_kill_allocating_task &&
+-	    current->mm && !oom_unkillable_task(current) &&
+-	    oom_cpuset_eligible(current, oc) &&
+-	    current->signal->oom_score_adj != OOM_SCORE_ADJ_MIN) {
++	switch (oom_victim_decision(oc)) {
++	case OOM_VICTIM_CURRENT:
++		if (!oom_current_killable(oc))
++			break;
+ 		get_task_struct(current);
+ 		oc->chosen = current;
+ 		oom_kill_process(oc, "Out of memory (oom_kill_allocating_task)");
+ 		return true;
++	case OOM_VICTIM_NONE:
++		if (!(oc->gfp_mask & __GFP_NOFAIL))
++			return false;
++		break;
+ 	}
+ 
+ 	select_bad_process(oc);

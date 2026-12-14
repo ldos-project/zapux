@@ -1,0 +1,10 @@
+Livepatches that split a decision out of a replaceable whose eBPF replacements
+the ZAPOS reachability rule refuses (its function writes a protected set):
+each <function>.klp.patch adds a decision-only replaceable (named in the
+patch's header) that reaches no protected set, and leaves the writes in
+default code no policy replaces. Not folded into the tree; from the tree's
+root, tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/<function>.klp.patch
+builds one (klp-build) and the matching kernel to load it into: one patch
+per run. Each needs the exact build tree of the running kernel, and is
+trusted native code that a person approves; see ../README and
+Documentation/trace/oqueue.rst, "Livepatch requirements".

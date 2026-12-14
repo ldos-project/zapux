@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config OQUEUE
+	bool "Observable Queues (OQueues)"
+	help
+	  OQueues are typed, named streams of events that kernel code
+	  produces and that any number of strong (lossless, revocable) or
+	  weak (lossy, history based) observers can watch without the
+	  producer's cooperation. They are exposed to userspace by the
+	  "oqueue" filesystem, usually mounted at /sys/kernel/oqueue.
+
+	  If unsure, say N.
+
+config OQUEUE_FPROBE
+	bool "Implicit OQueues on every kernel function"
+	depends on OQUEUE && FPROBE && KALLSYMS
+	default y
+	help
+	  Give every ftrace-able kernel function an entry and an exit
+	  OQueue, under fn/<symbol>/{entry,exit} in the oqueue filesystem.
+	  An fprobe is attached to the function only while one of its
+	  OQueues is being observed.
+
+config OQUEUE_BPF
+	bool "BPF programs as OQueue replacements and observers"
+	depends on OQUEUE_FPROBE && BPF_SYSCALL && BPF_JIT && DEBUG_INFO_BTF
+	default y
+	help
+	  Make every replaceable function a BPF struct_ops type, so that a
+	  BPF program can replace it or guard its decisions, and every
+	  arg-rewritable one a struct_ops type whose programs rewrite or
+	  guard its arguments. Also adds struct_ops types for policies, for
+	  observers of an OQueue (inline or deferred, alone or as members of
+	  a policy), for weak observers and kernel threads of BPF programs,
+	  and for guards of a policy name. See
+	  Documentation/trace/oqueue.rst.
+
+config OQUEUE_REBUILD
+	bool
+	help
+	  The rebuild of the defaults' state from the kernel's own objects
+	  (the LRU lists in batches, every task's scheduling class, every
+	  open file's readahead state), for the forced reset.
+
+config OQUEUE_FORCED_RESET
+	bool "Reset the defaults' state after a policy is thrown out"
+	depends on OQUEUE_FPROBE && ZAPOS && MMU
+	select OQUEUE_REBUILD
+	default y
+	help
+	  When a policy is thrown out (revoked by a guard, revoked for not
+	  acknowledging a detach in time, detached by the operator, its
+	  links destroyed or its module unloaded), and once its replacements
+	  are detached and its export() has run, reset from a workqueue
+	  what it may have left in the kernel: ZAPOS_DERIVED caches
+	  recomputed, ZAPOS_CONFIG values rederived, and the ZAPOS sets its
+	  functions could write recovered (reconstructible sets rebuilt,
+	  among them the LRU lists and the run queues; caches, among them
+	  the readahead state, purged; ZAPOS_ORDER_DERIVED sets re-sorted).
+	  Resets requested while one runs are coalesced into one more.
+	  State and counts in oqueuefs "reset".
+
+config OQUEUE_RESET_TEST
+	bool "Test-only: a trivial policy to throw out"
+	depends on OQUEUE_FORCED_RESET && DEBUG_FS
+	default n
+	help
+	  Writing to debugfs oq_reset_test/attach activates oq_trivial, a
+	  policy whose replacements of lruvec_add_folio,
+	  lruvec_add_folio_tail, ra_window and sched_task_slice return the
+	  defaults' decisions, so that tests can throw a policy out
+	  ("detach oq_trivial" to oqueuefs "policies") and check the forced
+	  reset that follows (tools/oqueue/vm-test/zapos.sh).
+
+	  Not for production. If unsure, say N.

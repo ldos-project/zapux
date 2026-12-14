@@ -1,0 +1,58 @@
+hpage_collapse_scan_file: decision-only replaceable hpage_collapse_scan_file_decision (livepatch)
+
+Splits the collapse decision out of hpage_collapse_scan_file(): the
+whole-function replaceable reaches protected sets (mm_isolated, through
+collapse_file), so eBPF replacements of it are refused. The new replaceable
+hpage_collapse_scan_file_decision(mm, file, start, cc, present, swap) says
+whether a page-cache range whose folios all passed the scan's hard checks
+is collapsed (default: at most khugepaged_max_ptes_none pages missing);
+hpage_collapse_scan_file() collapses or counts and returns
+SCAN_EXCEED_NONE_PTE. For a policy that collapses file THPs per file or by
+its own fill threshold.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/hpage_collapse_scan_file.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/khugepaged.c b/mm/khugepaged.c
+index b7b82bea7701..3374a689a8be 100644
+--- a/mm/khugepaged.c
++++ b/mm/khugepaged.c
+@@ -2386,6 +2386,27 @@ static enum scan_result collapse_file(struct mm_struct *mm, unsigned long addr,
+ ZAPOS_WRITES(mm_isolated, collapse_file);
+ ZAPOS_WRITES(mm_page_cache, collapse_file);
+ 
++/*
++ * Replaceable: whether to collapse the huge-page-sized range of @file's
++ * page cache at index @start (mapped by @mm, for khugepaged) into
++ * a THP, once hpage_collapse_scan_file() found every folio in it
++ * collapsible: @present pages cached and @swap swapped out (at most
++ * khugepaged_max_ptes_swap for khugepaged). By default, for khugepaged
++ * (cc->is_khugepaged), if at most khugepaged_max_ptes_none pages are
++ * missing; always for MADV_COLLAPSE. A pure decision: the scan collapses
++ * the range or, if not, counts THP_SCAN_EXCEED_NONE_PTE and returns
++ * SCAN_EXCEED_NONE_PTE. Called in process context without locks:
++ * replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, hpage_collapse_scan_file_decision, bool,
++		     struct mm_struct *, mm,
++		     struct file *, file, pgoff_t, start,
++		     struct collapse_control *, cc, int, present, int, swap)
++{
++	return !(cc->is_khugepaged &&
++		 present < HPAGE_PMD_NR - khugepaged_max_ptes_none);
++}
++
+ /*
+  * Replaceable: scan a huge-page-sized range of a file's page cache and
+  * collapse it if it qualifies. Called without mmap_lock; replacements may
+@@ -2487,8 +2508,8 @@ ZAPOS_REPLACEABLE_FN(static, hpage_collapse_scan_file, enum scan_result,
+ 	rcu_read_unlock();
+ 
+ 	if (result == SCAN_SUCCEED) {
+-		if (cc->is_khugepaged &&
+-		    present < HPAGE_PMD_NR - khugepaged_max_ptes_none) {
++		if (!hpage_collapse_scan_file_decision(mm, file, start, cc,
++						       present, swap)) {
+ 			result = SCAN_EXCEED_NONE_PTE;
+ 			count_vm_event(THP_SCAN_EXCEED_NONE_PTE);
+ 		} else {

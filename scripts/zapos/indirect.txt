@@ -1,0 +1,507 @@
+# SPDX-License-Identifier: GPL-2.0
+# Resolved indirect and static call sites for scripts/zapos/reach.py.
+#
+#   <site>   <target>... | -      [# comment]
+#
+# <site> is <file>:<function>:<callee>: the calls in <function> (the body
+# that holds them in the source text; for a replaceable made in place, the
+# replaceable's function) whose line holds the tokens of <callee> in a row,
+# the called expression as written without spaces ("->enqueue_task",
+# "static_call(pv_sched_clock", "call_int_hook(capable"): it survives line
+# moves. <file>:<line> names one line, <file>:* every call in the file.
+# A target is a function name or ops:<member>, every function named by a
+# designated initialiser ".<member> = fn" in the compiled sources (the
+# call's targets by type); the walk follows them. "-" alone: reviewed, the
+# site calls no kernel code that writes a ZAPOS set. reach.py warns about an
+# entry that matches no call (stale, renamed). Sites not listed here and not
+# at an OQUEUE_*, ZAPOS_REPLACE* or ZAPOS_ARG_REWRITABLE_* macro line are
+# unresolved and fail closed: a region holding one writes the protected
+# pseudo-set unresolved_indirect, so an eBPF replacement of its function is
+# refused (check-reach.py --why-refused lists the sites to review).
+#
+# sched_class methods: every class's method (ZAPOS audit 4.1, resolved by type)
+kernel/sched/core.c:enqueue_task:->enqueue_task	ops:enqueue_task
+kernel/sched/core.c:dequeue_task:->dequeue_task	ops:dequeue_task
+kernel/sched/core.c:wakeup_preempt:->wakeup_preempt	ops:wakeup_preempt
+kernel/sched/core.c:do_set_cpus_allowed:->set_cpus_allowed	ops:set_cpus_allowed
+kernel/sched/core.c:set_task_cpu:->migrate_task_rq	ops:migrate_task_rq
+kernel/sched/core.c:__pick_next_task:->pick_task	ops:pick_task
+kernel/sched/core.c:sched_change_begin:->switching_from	ops:switching_from
+kernel/sched/core.c:sched_change_begin:->get_prio	ops:get_prio
+kernel/sched/core.c:sched_change_begin:->switched_from	ops:switched_from
+kernel/sched/core.c:sched_change_end:->switching_to	ops:switching_to
+kernel/sched/core.c:sched_change_end:->switched_to	ops:switched_to
+kernel/sched/core.c:sched_change_end:->wakeup_preempt	ops:wakeup_preempt
+kernel/sched/core.c:sched_change_end:->prio_changed	ops:prio_changed
+kernel/sched/sched.h:put_prev_task:->put_prev_task	ops:put_prev_task
+kernel/sched/sched.h:set_next_task:->set_next_task	ops:set_next_task
+kernel/sched/sched.h:put_prev_set_next_task:->put_prev_task	ops:put_prev_task
+kernel/sched/sched.h:put_prev_set_next_task:->set_next_task	ops:set_next_task
+kernel/sched/syscalls.c:do_sched_yield:->yield_task	ops:yield_task
+# the deadline server's pick function (dl_server_init() callers)
+kernel/sched/deadline.c:__pick_task_dl:->server_pick_task	fair_server_pick_task ext_server_pick_task
+#
+# Sites in replaceables' regions, reviewed (rule,
+# confidence): their in-region targets, or "-" with the reason no ZAPOS set
+# is written.
+#
+# aops-io (high): address_space I/O and dirtying: page-cache tags, folio
+#   flags, block layer, journal
+mm/memory.c:do_page_mkwrite:->page_mkwrite	ext4_page_mkwrite filemap_page_mkwrite kernfs_vma_page_mkwrite nfs_vm_page_mkwrite sel_mmap_policy_fault v9fs_vm_page_mkwrite
+mm/page-writeback.c:do_writepages:->writepages	blkdev_writepages ext4_writepages fat_writepages netfs_writepages nfs_writepages
+mm/page-writeback.c:folio_mark_dirty:->dirty_folio	block_dirty_folio ext4_dirty_folio ext4_journalled_dirty_folio filemap_dirty_folio netfs_dirty_folio noop_dirty_folio
+mm/page_io.c:swap_write_unplug:->swap_rw	nfs_swap_rw
+mm/page_io.c:__swap_read_unplug:->swap_rw	nfs_swap_rw
+mm/readahead.c:read_pages:->readahead	blkdev_readahead ext4_readahead fat_readahead isofs_readahead netfs_readahead nfs_readahead
+mm/readahead.c:read_pages:->read_folio	blkdev_read_folio ext4_read_folio fat_read_folio isofs_read_folio netfs_read_folio nfs_read_folio rock_ridge_symlink_read_folio simple_read_folio zisofs_read_folio
+mm/truncate.c:folio_launder:->launder_folio	nfs_launder_folio
+#
+# aops-release (high): release/invalidate/migrate folio private data (buffer
+#   heads, iomap, netfs); secretmem_free_folio restores the direct map
+mm/filemap.c:filemap_free_folio:free_folio	nfs_readdir_clear_array secretmem_free_folio
+mm/filemap.c:filemap_release_folio:->release_folio	ext4_release_folio iomap_release_folio netfs_release_folio nfs_release_folio
+mm/migrate.c:move_to_new_folio:->migrate_folio	aio_migrate_folio buffer_migrate_folio buffer_migrate_folio_norefs filemap_migrate_folio hugetlbfs_migrate_folio migrate_folio nfs_migrate_folio secretmem_migrate_folio
+mm/truncate.c:folio_invalidate:->invalidate_folio	block_invalidate_folio ext4_invalidate_folio ext4_journalled_invalidate_folio iomap_invalidate_folio netfs_invalidate_folio nfs_invalidate_folio
+mm/vmscan.c:__remove_mapping:free_folio	nfs_readdir_clear_array secretmem_free_folio
+#
+# blk-completion (high): bio/request completion: ends folio writeback/read,
+#   frees requests, completes chained bios
+block/blk-mq.c:__blk_mq_end_request:->end_io	blk_end_sync_rq eh_lock_door_done end_clone_request ext4_dio_write_end_io flush_end_io mirror_end_io mq_flush_data_end_io sg_rq_end_io stripe_end_io
+#
+# blk-dispatch (high): elevator/driver dispatch: moves requests between
+#   scheduler queues, tags and driver rings
+block/blk-core.c:__submit_bio:->submit_bio	dm_submit_bio md_submit_bio
+block/blk-mq-sched.c:__blk_mq_do_dispatch_sched:.dispatch_request	dd_dispatch_request kyber_dispatch_request
+block/blk-mq-sched.c:blk_mq_sched_bio_merge:.bio_merge	dd_bio_merge kyber_bio_merge
+block/blk-mq.c:blk_mq_dispatch_rq_list:->queue_rq	dm_mq_queue_rq loop_queue_rq scsi_queue_rq virtio_queue_rq
+block/blk-mq.c:blk_mq_insert_request:.insert_requests	dd_insert_requests kyber_insert_requests
+block/blk-mq.c:__blk_mq_issue_directly:->queue_rq	dm_mq_queue_rq loop_queue_rq scsi_queue_rq virtio_queue_rq
+block/blk-mq.c:__blk_mq_flush_list:->queue_rqs	virtio_queue_rqs
+block/blk-mq.c:blk_mq_dispatch_list:.insert_requests	dd_insert_requests kyber_insert_requests
+block/blk-mq.h:blk_mq_get_dispatch_budget:->get_budget	scsi_mq_get_budget
+#
+# blk-plug-cb (medium): md raid unplug callbacks submit the bios they held
+block/blk-core.c:flush_plug_callbacks:->callback	raid1_unplug
+#
+# blk-sched-accounting (medium): kyber/mq-deadline completion: return
+#   scheduler tokens, re-arm the latency timer
+block/blk-mq-sched.h:blk_mq_sched_completed_request:.completed_request	kyber_completed_request
+block/blk-mq.c:blk_mq_finish_request:.finish_request	dd_finish_request kyber_finish_request
+#
+# blkcg-pd-free (medium): ioc_pd_free removes the iocg from the iocost
+#   active list
+block/blk-cgroup.c:blkg_alloc:->pd_free_fn	ioc_pd_free iolatency_pd_free
+#
+# blkcg-pd-init (medium): ioc_pd_init initialises iocg vtime/hierarchy under
+#   ioc lock
+block/blk-cgroup.c:blkg_create:->pd_init_fn	ioc_pd_init iolatency_pd_init
+#
+# cgroup-rstat-flush (high): each controller's ->css_rstat_flush (by type:
+#   mem_cgroup_css_rstat_flush, blkcg_rstat_flush) folds per-CPU stats into
+#   the global counters: memcg vmstats (mm_memcg_stats), blkg iostat and
+#   the blkcg per-CPU lockless lists (blk_blkg_iostat, blk_blkcg_lhead)
+kernel/cgroup/rstat.c:css_rstat_flush:->css_rstat_flush	ops:css_rstat_flush
+#
+# clockevent-ktime (medium): bc_set_next starts the broadcast hrtimer
+kernel/time/clockevents.c:clockevents_program_event:->set_next_ktime	bc_set_next
+#
+# fs-pin-kill (medium): acct_pin_kill closes the BSD accounting file: writes
+#   the last record, fput
+fs/fs_pin.c:pin_kill:->kill	acct_pin_kill
+#
+# fsnotify (medium): fsnotify backends queue events, send dnotify signals,
+#   free marks
+fs/notify/fsnotify.c:fsnotify_handle_inode_event:->handle_inode_event	audit_mark_handle_event audit_tree_handle_event audit_watch_handle_event dnotify_handle_event inotify_handle_inode_event
+fs/notify/group.c:fsnotify_final_destroy_group:->free_group_priv	inotify_free_group_priv
+fs/notify/mark.c:fsnotify_final_mark_destroy:->free_mark	audit_fsnotify_free_mark audit_tree_destroy_watch audit_watch_free_mark dnotify_free_mark inotify_free_mark
+fs/notify/mark.c:fsnotify_free_mark:->freeing_mark	audit_tree_freeing_mark inotify_freeing_mark
+#
+# iommu-unmap (medium): IOMMU unmap edits IO page tables; iotlb_sync frees
+#   gathered page-table pages
+include/linux/iommu.h:iommu_iotlb_sync:->iotlb_sync	amd_iommu_iotlb_sync intel_iommu_tlb_sync
+#
+# irq-vector (medium): x86_vector_activate/apic_set_affinity assign or move
+#   vectors in the vector matrix
+kernel/irq/irqdomain.c:__irq_domain_deactivate_irq:->deactivate	intcapxt_irqdomain_deactivate mp_irqdomain_deactivate msi_domain_deactivate x86_vector_deactivate
+kernel/irq/irqdomain.c:__irq_domain_activate_irq:->activate	intcapxt_irqdomain_activate mp_irqdomain_activate msi_domain_activate x86_vector_activate
+kernel/irq/manage.c:irq_do_set_affinity:->irq_set_affinity	apic_set_affinity intcapxt_set_affinity ioapic_set_affinity msi_domain_set_affinity
+#
+# kernfs-release (medium): kernfs release of cgroup files
+#   (cgroup_file_release)
+fs/kernfs/file.c:kernfs_release_file:->release	cgroup_file_release
+#
+# kobj-release (low): in-region kobjects are blk-mq sysfs objects: release
+#   frees hctx/ctx on the last queue reference
+lib/kobject.c:kobject_cleanup:->release	blk_mq_ctx_sysfs_release blk_mq_hw_sysfs_release blk_mq_sysfs_release software_node_release
+#
+# lru-move (high): lru_add/activate/deactivate move folios between LRU lists
+#   and update vmstat counters
+mm/swap.c:folio_batch_move_lru:move_fn	lru_activate lru_add lru_deactivate lru_deactivate_file lru_lazyfree lru_move_tail
+#
+# lsm-audited (medium): SELinux avc_has_perm audits denials
+security/security.c:security_file_send_sigiotask:call_int_hook(file_send_sigiotask	selinux_file_send_sigiotask
+security/security.c:security_sock_rcv_skb:call_int_hook(socket_sock_rcv_skb	selinux_socket_sock_rcv_skb
+#
+# lsm-capable (medium): selinux_capable audits denials (avc_audit ->
+#   audit_log) unless CAP_OPT_NOAUDIT; AVC cache is a cache set
+security/security.c:security_capable:call_int_hook(capable	cap_capable selinux_capable
+#
+# lsm-isec (high): selinux_inode_free_security unlinks the isec from
+#   sbsec->isec_head
+security/security.c:security_inode_free:call_void_hook(inode_free_security	selinux_inode_free_security
+#
+# migrate-alloc (high): compaction_alloc isolates free pages from the buddy
+#   lists; alloc_demote/misplaced allocate on another node
+mm/migrate.c:migrate_folio_unmap:get_new_folio	alloc_demote_folio alloc_misplaced_dst_folio compaction_alloc
+mm/migrate.c:unmap_and_move_huge_page:get_new_folio	alloc_demote_folio alloc_misplaced_dst_folio compaction_alloc
+#
+# migrate-free (medium): compaction_free returns the folio to cc->freepages
+mm/migrate.c:migrate_folio_undo_dst:put_new_folio	compaction_free
+mm/migrate.c:unmap_and_move_huge_page:put_new_folio	compaction_free
+#
+# mmu-notifier (medium): secondary MMU invalidation (KVM, i915 userptr, SVA)
+#   edits shadow page tables
+mm/mmu_notifier.c:mn_itree_invalidate:->invalidate	i915_gem_userptr_invalidate pf_invalidate
+mm/mmu_notifier.c:__mmu_notifier_arch_invalidate_secondary_tlbs:->arch_invalidate_secondary_tlbs	sva_arch_invalidate_secondary_tlbs
+#
+# net-free (medium): skb/sock/reqsk/dst/conntrack destructors: socket memory
+#   accounting, conntrack hash, dst lists
+include/linux/skbuff.h:skb_zcopy_clear:->complete	io_tx_ubuf_complete msg_zerocopy_complete
+include/linux/skbuff.h:skb_orphan:->destructor	ah6_destroy esp6_destroy ip4_frag_free netlink_skb_destructor sock_edemux sock_efree sock_ofree sock_pfree sock_rfree sock_rmem_free sock_wfree tcp_v4_reqsk_destructor tcp_v6_reqsk_destructor tpacket_destruct_skb unix_destruct_scm
+kernel/bpf/bpf_local_storage.c:mem_uncharge:->map_local_storage_uncharge	bpf_sk_storage_uncharge
+net/core/dst.c:dst_destroy:->destroy	ip6_dst_destroy ipv4_dst_destroy xfrm4_dst_destroy xfrm6_dst_destroy
+net/core/page_pool.c:page_pool_return_netmem:->release_netmem	io_pp_zc_release_netmem mp_dmabuf_devmem_release_page
+net/core/skbuff.c:skb_release_head_state:->destructor	ah6_destroy esp6_destroy ip4_frag_free netlink_skb_destructor sock_edemux sock_efree sock_ofree sock_pfree sock_rfree sock_rmem_free sock_wfree tcp_v4_reqsk_destructor tcp_v6_reqsk_destructor tpacket_destruct_skb unix_destruct_scm
+net/core/sock.c:__sk_destruct:->sk_destruct	handshake_sk_destruct inet6_sock_destruct inet_sock_destruct netlink_sock_destruct packet_sock_destruct sock_def_destruct tcp4_destruct_sock tcp6_destruct_sock udp_destruct_sock udpv6_destruct_sock unix_sock_destructor
+net/ipv4/inet_connection_sock.c:__reqsk_free:->destructor	tcp_v4_reqsk_destructor tcp_v6_reqsk_destructor
+net/netfilter/core.c:nf_conntrack_destroy:->destroy	nf_ct_destroy
+#
+# net-route-alloc (medium): route/xfrm lookups allocate dsts onto the
+#   uncached list; xfrm acquire broadcasts and creates states; ip6_dst_gc
+#   runs fib6 gc
+net/core/dst.c:dst_alloc:->gc	ip6_dst_gc
+net/core/filter.c:__bpf_redirect_neigh_v6:->ipv6_dst_lookup_flow	ip6_dst_lookup_flow
+net/xfrm/xfrm_policy.c:__xfrm_dst_lookup:->dst_lookup	xfrm4_dst_lookup xfrm6_dst_lookup
+net/xfrm/xfrm_policy.c:xfrm_get_saddr:->get_saddr	xfrm4_get_saddr xfrm6_get_saddr
+net/xfrm/xfrm_policy.c:xfrm_fill_dst:->fill_dst	xfrm4_fill_dst xfrm6_fill_dst
+net/xfrm/xfrm_policy.c:make_blackhole:->blackhole_route	ip6_blackhole_route ipv4_blackhole_route
+net/xfrm/xfrm_state.c:km_query:->acquire	xfrm_send_acquire
+#
+# net-sk-wake (medium): socket wakeup callbacks: wake waiters and send SIGIO
+#   (signal queues)
+net/core/sock.c:sk_error_report:->sk_error_report	sock_def_error_report xs_error_report
+net/core/sock.c:sock_wfree:->sk_write_space	sk_stream_write_space sock_def_write_space svc_write_space unix_write_space xs_tcp_write_space xs_udp_write_space
+net/netlink/af_netlink.c:__netlink_sendskb:->sk_data_ready	netlink_data_ready sock_def_readable svc_data_ready svc_tcp_listen_data_ready xs_data_ready
+#
+# net-xmit-rx (high): packet tx/rx paths: qdisc queues, driver rings,
+#   conntrack, protocol receive
+include/linux/netdevice.h:__netdev_start_xmit:->ndo_start_xmit	blackhole_netdev_xmit e1000_xmit_frame e100_xmit_frame ieee80211_monitor_start_xmit ieee80211_subif_start_xmit ieee80211_subif_start_xmit_8023 loopback_xmit net_failover_start_xmit nv_start_xmit nv_start_xmit_optimized reg_vif_xmit rtl8139_start_xmit rtl8169_start_xmit sit_tunnel_xmit sky2_xmit_frame start_xmit tg3_start_xmit
+include/linux/netfilter.h:nf_hook_entry_hookfn:->hook	accept_all ipv4_conntrack_defrag ipv4_conntrack_in ipv4_conntrack_local ipv6_conntrack_in ipv6_conntrack_local ipv6_defrag nf_confirm nf_hook_run_bpf nf_nat_ipv4_local_fn nf_nat_ipv4_local_in nf_nat_ipv4_out nf_nat_ipv4_pre_routing nf_nat_ipv6_in nf_nat_ipv6_local_fn nf_nat_ipv6_local_in nf_nat_ipv6_out quirk_fw_sync_len quirk_invert_brightness quirk_no_pps_backlight_power_hook selinux_ip_forward selinux_ip_output selinux_ip_postroute
+include/net/neighbour.h:neigh_output:->output	ah6_output blackhole_neigh_output dst_discard_out esp6_output ip6_mr_output ip6_output ip6_pkt_discard_out ip6_pkt_prohibit_out ip_mc_output ip_mr_output ip_output ip_rt_bug neigh_blackhole neigh_direct_output neigh_resolve_output xdst_queue_output xfrm4_output xfrm6_output
+net/core/dev.c:deliver_skb:->func	arp_rcv ic_bootp_recv ic_rarp_recv ip_rcv ipv6_rcv
+net/core/dev.c:dev_queue_xmit_nit:->func	arp_rcv ic_bootp_recv ic_rarp_recv ip_rcv ipv6_rcv
+net/core/dev.c:dev_qdisc_enqueue:->enqueue	bfifo_enqueue blackhole_enqueue noop_enqueue pfifo_enqueue pfifo_fast_enqueue pfifo_tail_enqueue
+net/sched/sch_generic.c:try_bulk_dequeue_skb:->dequeue	blackhole_dequeue noop_dequeue pfifo_fast_dequeue qdisc_dequeue_head
+net/sched/sch_generic.c:try_bulk_dequeue_skb_slow:->dequeue	blackhole_dequeue noop_dequeue pfifo_fast_dequeue qdisc_dequeue_head
+net/sched/sch_generic.c:dequeue_skb:->dequeue	blackhole_dequeue noop_dequeue pfifo_fast_dequeue qdisc_dequeue_head
+#
+# notifier (medium): in-region chains: oom_notify_list
+#   (i915_gem_shrinker_oom frees GEM objects) and netevent (no listener
+#   built)
+kernel/notifier.c:notifier_call_chain:->notifier_call	i915_gem_shrinker_oom
+#
+# pagewalk-vmemmap (high): in-region walk is hugetlb vmemmap_remap_ops:
+#   splits the vmemmap PMD and remaps PTEs
+mm/pagewalk.c:walk_pte_range_inner:->pte_entry	vmemmap_pte_entry
+mm/pagewalk.c:walk_pmd_range:->pmd_entry	vmemmap_pmd_entry
+#
+# perf-sideband (medium): side-band output writes the perf ring buffers of
+#   matching events
+kernel/events/core.c:perf_iterate_ctx:output	perf_event_bpf_output perf_event_ksymbol_output perf_event_text_poke_output
+kernel/events/core.c:perf_iterate_sb_cpu:output	perf_event_bpf_output perf_event_ksymbol_output perf_event_text_poke_output
+#
+# pm-runtime (medium): driver runtime PM callbacks (ata/pci/usb/mei): driver
+#   state, device queues
+drivers/base/power/runtime.c:__rpm_callback:cb	ata_port_runtime_resume ata_port_runtime_suspend hcd_pci_runtime_resume hcd_pci_runtime_suspend intel_runtime_resume intel_runtime_suspend pci_pm_runtime_resume pci_pm_runtime_suspend pcie_port_device_runtime_resume pcie_port_runtime_suspend pm_generic_runtime_resume pm_generic_runtime_suspend scsi_runtime_resume scsi_runtime_suspend sd_resume_runtime sd_suspend_runtime sr_runtime_suspend usb_port_runtime_resume usb_port_runtime_suspend usb_runtime_resume usb_runtime_suspend
+drivers/base/power/runtime.c:rpm_idle:callback	ata_port_runtime_idle pci_pm_runtime_idle pcie_port_runtime_idle scsi_runtime_idle usb_runtime_idle
+#
+# quota-dirty (medium): dquot_mark_dquot_dirty/ext4_mark_dquot_dirty put the
+#   dquot on the dirty list / journal
+fs/quota/dquot.c:mark_dquot_dirty:->mark_dirty	dquot_mark_dquot_dirty ext4_mark_dquot_dirty
+#
+# rmap-one (high):
+#   folio_referenced_one/try_to_unmap_one/remove_migration_pte edit PTEs
+mm/rmap.c:rmap_walk_anon:->rmap_one	folio_referenced_one mapping_wrprotect_range_one page_mkclean_one remove_migration_pte try_to_migrate_one try_to_unmap_one
+mm/rmap.c:__rmap_walk_file:->rmap_one	folio_referenced_one mapping_wrprotect_range_one page_mkclean_one remove_migration_pte try_to_migrate_one try_to_unmap_one
+#
+# rqos-throttle (medium): iocost/iolatency throttle/done update vtime, debt
+#   and the active list
+block/blk-rq-qos.c:__rq_qos_done:->done	ioc_rqos_done
+block/blk-rq-qos.c:__rq_qos_throttle:->throttle	blkcg_iolatency_throttle ioc_rqos_throttle
+block/blk-rq-qos.c:__rq_qos_done_bio:->done_bio	blkcg_iolatency_done_bio ioc_rqos_done_bio
+#
+# shrinker-scan (high): shrinker scan frees cached objects (deferred split,
+#   dentries/inodes, ext4 extent status, i915)
+mm/shrinker.c:do_shrink_slab:->scan_objects	deferred_split_scan dqcache_shrink_scan ext4_es_scan i915_gem_shrinker_scan jbd2_journal_shrink_scan kfree_rcu_shrink_scan mb_cache_scan nfs_access_cache_scan rpcauth_cache_shrink_scan scan_shadow_nodes shrink_huge_zero_folio_scan super_cache_scan ttm_pool_shrinker_scan vmap_node_shrink_scan
+#
+# smp-csd-func (medium): in-region csds: __hrtick_start/retrigger_next_event
+#   program hrtimer bases; TLB-flush/sync-core funcs write nothing
+kernel/smp.c:csd_do_func:func	__hrtick_start do_flush_tlb_all do_kernel_range_flush do_sync_core retrigger_next_event tlb_remove_table_smp_sync
+#
+# vfs-lifecycle (high): inode/dentry/sb lifecycle and writeback: fs-specific
+#   trees, journal, inode lists
+fs/dcache.c:dentry_unlink_inode:->d_iput	nfs_dentry_iput
+fs/dcache.c:__dentry_kill:->d_release	autofs_dentry_release debugfs_release_dentry dma_buf_release nfs_d_release tracefs_d_release v9fs_dentry_release
+fs/fs-writeback.c:write_inode:->write_inode	ext4_write_inode fat_write_inode nfs4_write_inode nfs_write_inode v9fs_write_inode v9fs_write_inode_dotl
+fs/fs-writeback.c:__mark_inode_dirty:->dirty_inode	ext4_dirty_inode
+fs/inode.c:destroy_inode:->destroy_inode	bpf_destroy_inode ext4_destroy_inode free_inode_nonrcu hugetlbfs_destroy_inode shmem_destroy_inode tracefs_destroy_inode
+fs/inode.c:evict:->evict_inode	autofs_evict_inode bdev_evict_inode bm_evict_inode ext4_evict_inode fat_evict_inode hugetlbfs_evict_inode kernfs_evict_inode mqueue_evict_inode nfs4_evict_inode nfs_evict_inode nsfs_evict pidfs_evict_inode proc_evict_inode shmem_evict_inode v9fs_evict_inode
+fs/inode.c:file_update_time_flags:->update_time	bad_inode_update_time fat_update_time
+fs/super.c:deactivate_locked_super:->kill_sb	autofs_kill_sb bpf_kill_super cgroup_kill_sb devpts_kill_sb ext4_kill_sb kill_anon_super kill_block_super nfs_kill_super proc_kill_sb ramfs_kill_sb rpc_kill_sb sel_kill_sb sysfs_kill_sb v9fs_kill_super
+#
+# waitbit-action (medium): bit_wait_io -> io_schedule -> blk_flush_plug
+#   dispatches plugged requests
+kernel/sched/wait_bit.c:__wait_on_bit:(*action)	bit_wait bit_wait_io bit_wait_timeout
+kernel/sched/wait_bit.c:__wait_on_bit_lock:action	bit_wait bit_wait_io bit_wait_timeout
+#
+# waitq-wake (medium): wait entry func: autoremove/wake_bit/var_wake remove
+#   the entry from the waitqueue, wake_page_function hands over the folio
+#   lock, ep_poll_callback queues on the epoll ready list
+kernel/sched/wait.c:__wake_up_common:->func	autoremove_wake_function child_wait_callback default_wake_function ep_poll_callback io_wake_function pollwake synchronous_wake_function var_wake_function wake_bit_function wake_page_function woken_wake_function
+#
+# aops-query (high): reports folio dirty/writeback state
+mm/vmscan.c:folio_check_dirty_writeback:->is_dirty_writeback	-
+#
+# blk-query (medium): elevator/driver query or per-request field init;
+#   commit_rqs kicks the device ring
+block/blk-mq-sched.c:__blk_mq_do_dispatch_sched:.has_work	-
+block/blk-mq-sched.h:blk_mq_sched_has_work:.has_work	-
+block/blk-mq.c:blk_mq_rq_ctx_init:.prepare_request	-
+block/blk-mq.c:blk_mq_limit_depth:->limit_depth	-
+block/blk-mq.c:blk_mq_commit_rqs:->commit_rqs	-
+block/blk-mq.h:blk_mq_put_dispatch_budget:->put_budget	-
+block/blk-mq.h:blk_mq_set_rq_budget_token:->set_rq_budget_token	-
+block/blk-mq.h:blk_mq_get_rq_budget_token:->get_rq_budget_token	-
+#
+# blkcg-pd-alloc (medium): ioc/iolatency pd_alloc: allocation only
+#   (allocation is in the cut set)
+block/blk-cgroup.c:blkg_alloc:->pd_alloc_fn	-
+#
+# bpf-prog (medium): BPF program (tc/flow dissector/socket filter): policy-
+#   level code, helpers write skb/map state only
+include/linux/bpf.h:bpf_dispatcher_nop_func:bpf_func	-
+#
+# clockevent-hw (high): clock_event_device state/next_event: program the
+#   lapic/PIT timer registers
+kernel/time/clockevents.c:__clockevents_switch_state:->set_state_shutdown	-
+kernel/time/clockevents.c:__clockevents_switch_state:->set_state_periodic	-
+kernel/time/clockevents.c:__clockevents_switch_state:->set_state_oneshot	-
+kernel/time/clockevents.c:__clockevents_switch_state:->set_state_oneshot_stopped	-
+kernel/time/clockevents.c:clockevents_program_min_delta:->set_next_event	-
+kernel/time/clockevents.c:clockevents_program_event:->set_next_event	-
+#
+# clocksource-read (high): clocksource->read:
+#   read_tsc/kvm_clock/acpi_pm/hpet/jiffies/i8253 read a counter (i8253_read
+#   only updates its own static)
+kernel/time/timekeeping.c:tk_clock_read:->read	-
+#
+# cpufreq-hook (medium): cpufreq update_util hook
+#   (schedutil/intel_pstate/dbs): governor-private state and irq_work
+kernel/sched/sched.h:cpufreq_update_util:->func	-
+#
+# fwnode (medium): fwnode get_name/get_parent/get/put used for printing:
+#   net-zero refcount (parents taken and dropped); release only on a last
+#   put that cannot happen here
+drivers/base/property.c:fwnode_get_name:get_name	-
+drivers/base/property.c:fwnode_get_name_prefix:get_name_prefix	-
+drivers/base/property.c:fwnode_get_parent:get_parent	-
+drivers/base/property.c:fwnode_handle_get:get	-
+include/linux/property.h:fwnode_handle_put:put	-
+#
+# iommu-query (medium): IOMMU translation lookup / hardware invalidation
+drivers/iommu/dma-iommu.c:fq_flush_iotlb:->flush_iotlb_all	-
+drivers/iommu/iommu.c:iommu_iova_to_phys:->iova_to_phys	-
+#
+# ipi-send (high): smp_ops IPI send (native_*): writes the APIC ICR, no
+#   kernel structure
+arch/x86/include/asm/smp.h:arch_smp_send_reschedule:.smp_send_reschedule	-
+arch/x86/include/asm/smp.h:arch_send_call_function_single_ipi:.send_call_func_single_ipi	-
+arch/x86/include/asm/smp.h:arch_send_call_function_ipi_mask:.send_call_func_ipi	-
+#
+# irqchip-hw (high): irq_chip mask/unmask/startup/retrigger: hardware
+#   registers (IOAPIC/MSI/8259/APIC)
+kernel/irq/chip.c:irq_enable:->irq_enable	-
+kernel/irq/chip.c:__irq_startup:->irq_startup	-
+kernel/irq/chip.c:__irq_disable:->irq_disable	-
+kernel/irq/chip.c:mask_irq:->irq_mask	-
+kernel/irq/chip.c:unmask_irq:->irq_unmask	-
+kernel/irq/chip.c:irq_chip_retrigger_hierarchy:->irq_retrigger	-
+kernel/irq/internals.h:chip_bus_lock:->irq_bus_lock	-
+kernel/irq/internals.h:chip_bus_sync_unlock:->irq_bus_sync_unlock	-
+kernel/irq/resend.c:try_retrigger:->irq_retrigger	-
+#
+# kobj-query (high): kobject namespace/uevent filter queries
+lib/kobject.c:kobj_child_ns_ops:->child_ns_type	-
+lib/kobject_uevent.c:kobject_uevent_net_broadcast:->namespace	-
+lib/kobject_uevent.c:kobject_uevent_env:->filter	-
+lib/kobject_uevent.c:kobject_uevent_env:->name	-
+#
+# lsm-ro (high): LSM hook with no SELinux writer (blob free, property read,
+#   noaudit capability check)
+security/security.c:security_vm_enough_memory_mm:.vm_enough_memory	-
+security/security.c:security_file_free:call_void_hook(file_free_security	-
+security/security.c:security_cred_free:call_void_hook(cred_free	-
+security/security.c:security_current_getlsmprop_subj:call_void_hook(current_getlsmprop_subj	-
+security/security.c:security_sk_free:call_void_hook(sk_free_security	-
+security/security.c:security_audit_rule_match:call_int_hook(audit_rule_match	-
+security/security.c:security_bpf_prog_free:call_void_hook(bpf_prog_free	-
+#
+# mempool-alloc (high): in-region pools are slab/kmalloc backed:
+#   mempool_alloc_slab/free_slab are allocation (cut set)
+mm/mempool.c:mempool_alloc_noprof:->alloc	-
+mm/mempool.c:mempool_free:->free	-
+#
+# mmu-notifier-young (medium): secondary MMU young-bit test
+mm/mmu_notifier.c:__mmu_notifier_test_young:->test_young	-
+#
+# net-query (medium): lookups/predicates/per-object init (mtu, fib rule
+#   match/action, ematch, neigh construct, gso segmentation into new skbs)
+include/net/dst.h:dst_metrics_write_ptr:->cow_metrics	-
+include/net/dst.h:dst_mtu:->mtu	-
+include/net/tc_wrapper.h:tc_classify:->classify	-
+kernel/bpf/bpf_local_storage.c:owner_storage:->map_owner_storage_ptr	-
+net/core/dev.c:skb_loop_sk:->id_match	-
+net/core/dev.c:netif_skb_features:->ndo_features_check	-
+net/core/dev.c:netdev_core_pick_tx:->ndo_select_queue	-
+net/core/dev.c:set_rps_cpu:->ndo_rx_flow_steer	-
+net/core/dst.c:dst_dev_put:->ifdown	-
+net/core/fib_rules.c:fib_rule_match:->match	-
+net/core/fib_rules.c:fib_rules_lookup:->action	-
+net/core/fib_rules.c:fib_rules_lookup:->suppress	-
+net/core/filter.c:skb_get_peer_dev:->ndo_get_peer_dev	-
+net/core/gso.c:skb_mac_gso_segment:.gso_segment	-
+net/core/neighbour.c:___neigh_create:->constructor	-
+net/core/neighbour.c:___neigh_create:->ndo_neigh_construct	-
+net/core/neighbour.c:___neigh_create:->neigh_setup	-
+net/core/neighbour.c:neigh_destroy:->ndo_neigh_destroy	-
+net/netlink/af_netlink.c:do_one_broadcast:->tx_filter	-
+net/sched/ematch.c:tcf_em_match:->match	-
+net/xfrm/xfrm_state.c:km_is_alive:->is_alive	-
+net/xfrm/xfrm_state.c:xfrm_state_mtu:->get_inner_mtu	-
+#
+# pagewalk-null (high): callback NULL in the in-region walker
+#   (vmemmap_remap_ops sets only pmd/pte_entry)
+mm/pagewalk.c:walk_pte_range_inner:->install_pte	-
+mm/pagewalk.c:walk_pmd_range:->pte_hole	-
+mm/pagewalk.c:walk_pud_range:->pte_hole	-
+mm/pagewalk.c:walk_pud_range:->pud_entry	-
+mm/pagewalk.c:walk_p4d_range:->pte_hole	-
+mm/pagewalk.c:walk_p4d_range:->p4d_entry	-
+mm/pagewalk.c:walk_pgd_range:->pte_hole	-
+mm/pagewalk.c:walk_pgd_range:->pgd_entry	-
+#
+# percpu-ref-release (medium): in-region refs (q_usage_counter, blkg, swap
+#   users, css, devmem binding): release wakes, completes, call_rcu or
+#   queues work (all in the cut set)
+include/linux/percpu-refcount.h:percpu_ref_put_many:->release	-
+#
+# pmu-addr (high): x86_pmu.addr_offset: index arithmetic
+arch/x86/events/perf_event.h:x86_pmu_event_addr:.addr_offset	-
+arch/x86/events/perf_event.h:x86_pmu_fixed_ctr_addr:.addr_offset	-
+#
+# pure-cmp (high): comparator/hash/predicate: computes from its arguments
+#   (str2hashbuf fills a local buffer)
+block/blk-stat.c:blk_stat_add:->bucket_fn	-
+fs/ext4/hash.c:__ext4fs_dirhash:(*str2hashbuf)	-
+include/net/neighbour.h:___neigh_lookup_noref:hash	-
+include/net/neighbour.h:___neigh_lookup_noref:key_eq	-
+kernel/sched/cpupri.c:cpupri_find_fitness:fitness_fn	-
+lib/idr.c:idr_for_each:fn	-
+net/core/neighbour.c:neigh_forced_gc:->is_multicast	-
+net/core/neighbour.c:neigh_hash_grow:->hash	-
+net/core/neighbour.c:___neigh_create:->hash	-
+#
+# raid1-select (high): raid1 read policy select: in-tree raid1_rr_select
+#   bumps its private cursor; others are modules (trusted)
+drivers/md/raid1-policy.c:oqueue_replaceable_raid1_read_select:->select	-
+#
+# rmap-query (high): rmap walk predicates and the anon_vma read lock
+mm/rmap.c:rmap_walk_anon_lock:->anon_lock	-
+mm/rmap.c:rmap_walk_anon:->invalid_vma	-
+mm/rmap.c:rmap_walk_anon:->done	-
+mm/rmap.c:__rmap_walk_file:->invalid_vma	-
+mm/rmap.c:__rmap_walk_file:->done	-
+#
+# rqos-other (medium): wbt/iolatency cleanup/requeue/track: inflight
+#   counters and rq flags, wakeups
+block/blk-rq-qos.c:__rq_qos_cleanup:->cleanup	-
+block/blk-rq-qos.c:__rq_qos_requeue:->requeue	-
+block/blk-rq-qos.c:__rq_qos_track:->track	-
+#
+# sched-clock (high): pv_sched_clock: reads TSC/kvmclock
+arch/x86/kernel/tsc.c:sched_clock_noinstr:static_call(pv_sched_clock	-
+#
+# shrinker-count (high): shrinker count: reads counters
+mm/shrinker.c:do_shrink_slab:->count_objects	-
+#
+# smp-cond-func (high): cond_func: every in-region caller
+#   (smp_call_function, on_each_cpu_cond_mask(NULL,...)) passes NULL
+kernel/smp.c:smp_call_function_many_cond:cond_func	-
+#
+# task-call-func (medium): __restore_freezer_state writes p->__state only
+kernel/sched/core.c:task_call_func:func	-
+#
+# text-poke (medium): text_poke_memcpy/memset write kernel text through the
+#   poke mm; text is not a ZAPOS set
+arch/x86/kernel/alternative.c:__text_poke:func	-
+#
+# vfs-query (medium): decision/query: drop_inode returns a verdict, d_prune
+#   clears a stashed pointer, quota getters
+fs/dcache.c:__dentry_kill:->d_prune	-
+fs/fs-writeback.c:__sync_lazytime:->sync_lazytime	-
+fs/fs-writeback.c:__mark_inode_dirty:->sync_lazytime	-
+fs/inode.c:iput_final:->drop_inode	-
+fs/quota/dquot.c:i_dquot:->get_dquots	-
+fs/quota/dquot.c:inode_reserved_space:->get_reserved_space	-
+#
+# vm-query (medium): shmem/shm get_policy takes a ref on a mempolicy;
+#   perf_mmap_pfn_mkwrite only checks
+mm/memory.c:wp_pfn_shared:->pfn_mkwrite	-
+mm/mempolicy.c:__get_vma_policy:->get_policy	-
+#
+# xa-update (medium): workingset_update_node adds/removes shadow nodes on
+#   the shadow list_lru (mm_shadow: a cache)
+lib/xarray.c:xas_update:->xa_update	-
+#
+# whole files
+lib/rbtree.c:*	-	# augmented rotate: caller's own tree
+lib/list_sort.c:*	-	# comparators
+include/linux/bsearch.h:*	-	# comparators
+#
+# Not reviewed (no candidate in this build, or too many to list): they stay
+# unresolved, and every region holding one is refused (all are in regions
+# that write a protected set anyway).
+#   block/bio.c:1799 ->bi_end_io
+#   drivers/iommu/iommu.c:2714 ->unmap_pages [iommu_domain_ops]
+#   fs/notify/fsnotify.c:371 ->handle_event [fsnotify_ops]
+#   include/net/tc_wrapper.h:130 ->act [tc_action_ops]
+#   kernel/bpf/syscall.c:857 .dtor
+#   mm/memory.c:4803 ->migrate_to_ram [dev_pagemap_ops]
+#   mm/migrate.c:169 ->isolate_page [movable_operations]
+#   mm/migrate.c:206 ->putback_page [movable_operations]
+#   mm/migrate.c:245 ->migrate_page [movable_operations]
+#   mm/mmu_notifier.c:490 ->invalidate_range_start [mmu_notifier_ops]
+#   mm/mmu_notifier.c:524 ->invalidate_range_end [mmu_notifier_ops]
+#   mm/mmu_notifier.c:562 ->invalidate_range_end [mmu_notifier_ops]
+#   net/netfilter/nf_queue.c:225 ->outfn [nf_queue_handler]
+#   net/netlink/af_netlink.c:1322 ->netlink_rcv [netlink_kernel_cfg]
+#
+# oqueue-fixup (high): an OQueue type's fixup() finishes a reader's copy of
+#   an element (a function OQueue's raw timestamps to ns); it writes only
+#   that copy. In the region of the weak observer kfuncs.
+kernel/oqueue/core.c:elem_fixup:->fixup	fn_entry_fixup fn_exit_fixup
+#
+# CONFIG_ZAPOS_TEST: tools/oqueue/vm-test/zapos-reach.sh attaches an eBPF
+# replacement to zapos_test_reviewed (its hook is a no-op); the same call in
+# zapos_test_unresolved is left unreviewed, and refused.
+kernel/zapos/test_replaceable.c:zapos_test_reviewed:zapos_test_reviewed_hook	-

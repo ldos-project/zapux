@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: GPL-2.0
+# ZAPOS reachability cut set (scripts/zapos/reach.py): calls the region walk
+# does not enter, for the replacement rule and the order rule alike. Their
+# effect is not part of the operation a replaceable function decides, nor
+# what an arg-rewriter's arguments or an action influence directly:
+# oqueue's own instrumentation, RCU, printk and debug reporting, allocation
+# and freeing, wakeups and scheduling, sleeping for I/O, timers, signal
+# delivery, lock waiters, deferred work. Skipping an allocation is not
+# skipping the operation's insert. Without the cut, most regions reach most
+# writers through one hub (oqueue_produce -> __rcu_read_unlock -> ... ->
+# try_to_wake_up -> ... -> page allocation -> compaction). One plain
+# function name per line (GCC clones are matched by their plain name).
+oqueue_produce
+__oqueue_static_entry
+__oqueue_static_exit
+# A guard's rejection of a nested replacement's decision or of an
+# arg-rewriter's arguments, inlined from the ZAPOS_REPLACEABLE_*()
+# and ZAPOS_ARG_REWRITABLE_*() macros.
+__oqueue_rejected
+__oqueue_arg_rewrite_rejected
+__rcu_read_unlock
+rcu_read_unlock_special
+_printk
+printk
+vprintk
+vprintk_emit
+__warn_printk
+__warn
+report_bug
+dump_stack
+dump_stack_lvl
+panic
+mem_dump_obj
+__list_add_valid_or_report
+__list_del_entry_valid_or_report
+kvfree_call_rcu
+call_rcu
+synchronize_rcu
+kfree
+kvfree
+__kmalloc_noprof
+__kmalloc_node_noprof
+kmalloc_noprof
+__kmalloc_cache_noprof
+kmem_cache_alloc_noprof
+kmem_cache_free
+__alloc_frozen_pages_noprof
+__alloc_pages_noprof
+alloc_pages_noprof
+alloc_pages_mpol
+get_free_pages_noprof
+free_pages
+__free_pages
+try_to_wake_up
+wake_up_process
+wake_up_q
+__wake_up
+__wake_up_common_lock
+raise_softirq_irqoff
+raise_softirq
+schedule
+__schedule
+queue_work_on
+__queue_work
+irq_work_queue
+up
+console_unlock
+# Wait, wake and lock primitives: the wait queues, wake queues and lock
+# waiter lists they write (sched_waitqueue, sched_swait, sched_wake_q,
+# locking_*_waiters) record who waits, not what a replaceable function
+# decides; a function that sleeps or takes a lock is not their writer,
+# nor of the timer that bounds the sleep.
+wake_q_add
+wake_q_add_safe
+__wake_q_add
+complete
+complete_all
+complete_on_current_cpu
+wait_for_completion
+wait_for_completion_timeout
+wait_for_completion_interruptible
+wait_for_completion_killable
+wait_for_common
+__wait_for_common
+swake_up_one
+swake_up_all
+swake_up_locked
+prepare_to_swait_event
+finish_swait
+__finish_swait
+add_wait_queue
+add_wait_queue_exclusive
+remove_wait_queue
+prepare_to_wait
+prepare_to_wait_exclusive
+prepare_to_wait_event
+finish_wait
+autoremove_wake_function
+woken_wake_function
+wait_woken
+__mutex_lock_slowpath
+__mutex_unlock_slowpath
+__mutex_lock_killable_slowpath
+__mutex_lock_interruptible_slowpath
+__ww_mutex_lock_slowpath
+rwsem_down_read_slowpath
+rwsem_down_write_slowpath
+rwsem_wake
+rwsem_downgrade_wake
+__down
+__down_interruptible
+__down_killable
+__down_timeout
+__up
+rt_mutex_slowlock
+rt_mutex_slowunlock
+schedule_timeout
+schedule_timeout_interruptible
+schedule_timeout_killable
+schedule_timeout_uninterruptible
+schedule_timeout_idle
+schedule_hrtimeout_range
+msleep
+msleep_interruptible
+usleep_range_state
+# error reporting
+__ext4_error
+__ext4_error_inode
+__ext4_error_file
+__ext4_std_error
+ext4_handle_error
+__ext4_grp_locked_error
+# allocation entry points not in the audit's configuration
+__kmalloc_cache_node_noprof
+__kmalloc_node_noprof
+__kmalloc_large_noprof
+__kmalloc_large_node_noprof
+__kmalloc_node_track_caller_noprof
+__kvmalloc_node_noprof
+kvfree_rcu_cb
+kfree_rcu_cb
+__slab_free
+vfree
+vfree_atomic
+__vmalloc_node_noprof
+__vmalloc_node_range_noprof
+vmalloc_noprof
+vzalloc_noprof
+# allocation debugging (SLUB tracking, KASAN, page_owner)
+stack_depot_save
+stack_depot_save_flags
+# slab refill (allocation)
+___slab_alloc
+__slab_alloc
+kmem_cache_alloc_lru_noprof
+kmem_cache_alloc_node_noprof
+new_slab
+allocate_slab
+__xas_nomem
+xas_nomem
+# scheduler static calls (PREEMPT_DYNAMIC): a call into schedule()
+__SCT__cond_resched
+__SCT__might_resched
+__SCT__preempt_schedule
+__SCT__preempt_schedule_notrace
+# the WARN trap static call: debug reporting, as __warn
+__SCT__WARN_trap
+# Infrastructure the order rule met on the way to a SEMANTICORDER set (the
+# rule judges direct influence: a set an arg-rewriter's arguments or an
+# action decide the order of, not one a generic path writes incidentally).
+# Cut for the replacement rule as well: none of them is the write a
+# replaceable function decides.
+#
+# Sleeping for I/O: io_schedule() flushes the task's block plug and
+# schedules, as schedule() does (sched_submit_work()); the plug flush moves
+# requests already submitted onto the queues (blk_ctx_rq_lists), in the
+# order blk_mq_flush_plug_list() sorts them, not one the flusher chooses.
+io_schedule
+io_schedule_timeout
+__blk_flush_plug
+# Wakeup callbacks (ep_poll_callback(), autoremove_wake_function(), ...)
+# run from the common walk of __wake_up*(); __wake_up is cut above, the
+# locked and keyed variants reach the same walk.
+__wake_up_common
+# Arming and cancelling a timer that bounds, paces or replenishes work (the
+# deadline server's and a dl entity's timers, hrtick): the active tree is
+# ordered by expiry, a value, and the timer is not the operation it bounds.
+hrtimer_start_range_ns
+hrtimer_try_to_cancel
+hrtimer_cancel
+# Signal delivery: a notification to a task, as a wakeup. The OOM killer's
+# SIGKILL (__oom_kill_process()) never queues a sigqueue entry
+# (__send_signal_locked() only sets the pending bit for SIGKILL).
+do_send_sig_info
+# Debug reporting, as dump_stack (bad_page() of a freed folio).
+dump_page
+__dump_page
+# Quota warnings to userspace over netlink: reporting, as printk.
+quota_send_warning
+# A lock's waiter list, as the mutex slowpaths above.
+__ww_mutex_lock_interruptible_slowpath
+# RCU, as synchronize_rcu.
+rcu_barrier
+# Deferred work: waiting for, requeueing or cancelling a work item, as
+# queue_work_on.
+__flush_work
+mod_delayed_work_on
+queue_delayed_work_on
+cancel_work_sync
+cancel_delayed_work_sync
+# A NUMA fault's preferred-node update: a DEQUEUE_SAVE change without
+# DEQUEUE_MOVE, which puts a queued task back where it was (an RT task
+# keeps its place in sched_rt_active); only numa_preferred_nid changes.
+sched_setnuma

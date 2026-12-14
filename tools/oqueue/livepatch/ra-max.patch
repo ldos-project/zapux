@@ -1,0 +1,16 @@
+diff --git a/mm/readahead.c b/mm/readahead.c
+index 6df50690d286..5f43ec8ba69d 100644
+--- a/mm/readahead.c
++++ b/mm/readahead.c
+@@ -575,9 +575,9 @@ static void ra_replace_window(struct readahead_control *ractl,
+ 	ra->async_size = size > lead ? size - lead : size / 2;
+ }
+ ZAPOS_WRITES(mm_file_ra, ra_replace_window);
+ 
+-static unsigned long ractl_max_pages(struct readahead_control *ractl,
+-		unsigned long req_size)
++ZAPOS_REPLACEABLE_FN(static, ractl_max_pages, unsigned long,
++		     struct readahead_control *, ractl, unsigned long, req_size)
+ {
+ 	struct backing_dev_info *bdi = inode_to_bdi(ractl->mapping->host);
+ 	unsigned long max_pages = ractl->ra->ra_pages;

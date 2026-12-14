@@ -1,0 +1,63 @@
+kcompactd_do_work: decision-only replaceable kcompactd_should_work (livepatch)
+
+Splits the per-zone choice out of kcompactd_do_work(): the whole-function
+replaceable reaches protected sets (mm_isolated, through compact_zone), so
+eBPF replacements of it are refused. The new replaceable
+kcompactd_should_work(zone, order, alloc_flags) says whether kcompactd
+compacts a populated, non-deferred zone of its node (default: compaction is
+suitable for the order); kcompactd_do_work() still compacts, defers and
+resets the request. For a policy that confines background compaction to
+some zones or skips it when it judges the fragmentation harmless.
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/kcompactd_do_work.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/compaction.c b/mm/compaction.c
+index 358bdaf2039b..e5a2f942eb02 100644
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -3194,6 +3194,24 @@ ZAPOS_REPLACEABLE_FN(static, kcompactd_node_suitable, bool, pg_data_t *, pgdat)
+ 	return false;
+ }
+ 
++/*
++ * Replaceable: whether kcompactd compacts @zone, a populated zone of its node
++ * that compaction has not deferred, for an allocation of @order with
++ * @alloc_flags (pgdat->kcompactd_max_order and its watermark). By default,
++ * if compaction is suitable for the order in the zone. A pure decision:
++ * kcompactd's default, kcompactd_do_work(), compacts the zone and defers
++ * compaction after a failure. Called from kcompactd without locks:
++ * replacements must not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, kcompactd_should_work, bool,
++		     struct zone *, zone, int, order,
++		     unsigned int, alloc_flags)
++{
++	return compaction_suit_allocation_order(zone, order, zone_idx(zone),
++						alloc_flags, false, true) ==
++	       COMPACT_CONTINUE;
++}
++
+ /*
+  * Replaceable: kcompactd's compaction of @pgdat after a wakeup for an
+  * allocation of pgdat->kcompactd_max_order (from wakeup_kcompactd()). The
+@@ -3222,7 +3240,6 @@ ZAPOS_REPLACEABLE_FN_VOID(static, kcompactd_do_work, pg_data_t *, pgdat)
+ 		.gfp_mask = GFP_KERNEL,
+ 		.alloc_flags = defrag_mode ? ALLOC_WMARK_HIGH : ALLOC_WMARK_MIN,
+ 	};
+-	enum compact_result ret;
+ 
+ 	trace_mm_compaction_kcompactd_wake(pgdat->node_id, cc.order,
+ 							cc.highest_zoneidx);
+@@ -3238,10 +3255,7 @@ ZAPOS_REPLACEABLE_FN_VOID(static, kcompactd_do_work, pg_data_t *, pgdat)
+ 		if (compaction_deferred(zone, cc.order))
+ 			continue;
+ 
+-		ret = compaction_suit_allocation_order(zone,
+-				cc.order, zoneid, cc.alloc_flags,
+-				false, true);
+-		if (ret != COMPACT_CONTINUE)
++		if (!kcompactd_should_work(zone, cc.order, cc.alloc_flags))
+ 			continue;
+ 
+ 		if (kthread_should_stop())

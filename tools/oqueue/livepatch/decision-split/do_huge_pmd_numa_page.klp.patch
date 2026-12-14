@@ -1,0 +1,66 @@
+do_huge_pmd_numa_page: decision-only replaceable thp_numa_fault_decision (livepatch)
+
+Splits the migration target out of do_huge_pmd_numa_page(): the
+whole-function replaceable reaches protected sets (mm_isolated, through
+migrate_misplaced_folio), so eBPF replacements of it are refused. The new
+replaceable thp_numa_fault_decision(vmf, folio, target_nid) returns the node
+to migrate a NUMA-hinting-faulted THP to, or NUMA_NO_NODE to keep it
+(default: the memory policy's choice, the mpol_misplaced replaceable);
+do_huge_pmd_numa_page() migrates, restores the PMD and accounts the fault,
+and keeps the folio for a node without memory, outside the task's cpuset,
+or the folio's own. For a THP-specific placement policy (e.g. never move
+THPs, or move them only to the faulting CPU's node).
+
+Build and load: tools/oqueue/livepatch/build.sh tools/oqueue/livepatch/decision-split/do_huge_pmd_numa_page.klp.patch
+(against the integration branch; not folded into the tree).
+
+diff --git a/mm/huge_memory.c b/mm/huge_memory.c
+index 9c44726974b0..7055807f8c42 100644
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -11,6 +11,7 @@
+ #include <linux/sched.h>
+ #include <linux/sched/mm.h>
+ #include <linux/sched/numa_balancing.h>
++#include <linux/cpuset.h>
+ #include <linux/highmem.h>
+ #include <linux/hugetlb.h>
+ #include <linux/mmu_notifier.h>
+@@ -2210,6 +2211,24 @@ static inline bool can_change_pmd_writable(struct vm_area_struct *vma,
+ 	return pmd_dirty(pmd);
+ }
+ 
++/*
++ * Replaceable: the node to migrate @folio, the THP that the PMD of the NUMA
++ * hinting fault @vmf maps, to, or NUMA_NO_NODE to leave it where it is.
++ * @target_nid is the memory policy's choice (the mpol_misplaced
++ * replaceable), NUMA_NO_NODE if the folio is not misplaced; by default, the
++ * decision. A pure decision: do_huge_pmd_numa_page() migrates the folio,
++ * restores the PMD and accounts the fault, and leaves the folio where it is
++ * for a node that has no memory, that the task's cpuset does not allow or
++ * that is the folio's own. Called with the PMD lock held: replacements must
++ * not sleep.
++ */
++ZAPOS_REPLACEABLE_FN(static, thp_numa_fault_decision, int,
++		     struct vm_fault *, vmf, struct folio *, folio,
++		     int, target_nid)
++{
++	return target_nid;
++}
++
+ /*
+  * NUMA hinting page fault entry point for trans huge pmds. Replaceable: a
+  * replacement handles the whole hinting fault (migrate the THP or not, restore
+@@ -2257,6 +2276,12 @@ ZAPOS_REPLACEABLE_FN(, do_huge_pmd_numa_page, vm_fault_t,
+ 
+ 	target_nid = numa_migrate_check(folio, vmf, haddr, &flags, writable,
+ 					&last_cpupid);
++	target_nid = thp_numa_fault_decision(vmf, folio, target_nid);
++	if (target_nid != NUMA_NO_NODE &&
++	    ((unsigned int)target_nid >= nr_node_ids || target_nid == nid ||
++	     !node_state(target_nid, N_MEMORY) ||
++	     !node_isset(target_nid, cpuset_current_mems_allowed)))
++		target_nid = NUMA_NO_NODE;
+ 	if (target_nid == NUMA_NO_NODE)
+ 		goto out_map;
+ 	if (migrate_misplaced_folio_prepare(folio, vma, target_nid)) {

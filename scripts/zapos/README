@@ -1,0 +1,61 @@
+ZAPOS tools
+==========
+
+Host-side tools for ZAPOS tags (<linux/zapos.h>) and the ZAPOS reachability
+rule (<linux/zapos_reach.h>). Documentation/trace/oqueue.rst, "ZAPOS tags",
+describes the rules; each script's --help (or docstring) describes its
+options. All but untagged-writer.py need BUILD, the build directory of a
+kernel built with CONFIG_ZAPOS_REACH (GCC: its .ci files), and the source
+tree it was built from.
+
+reach.py
+	Computes, from the .ci files of a GCC -fcallgraph-info build and the
+	sources, the ZAPOS sets every function writes directly or through its
+	callees, and writes the table kernel/zapos/reach.c reads.
+	scripts/link-vmlinux.sh runs it at every link of vmlinux with
+	CONFIG_ZAPOS_REACH.
+
+check-reach.py
+	The same analysis for single functions the table does not cover: a
+	module's or a livepatch's replaceables, or a function about to be made
+	replaceable. --why-refused lists the replaceables refused only because
+	of unreviewed indirect or static calls (the review queue for
+	indirect.txt). tools/oqueue/livepatch/check-patch.py --reach runs it.
+
+check.py
+	Vets policies before they are loaded: eBPF objects (*.bpf.o),
+	livepatch source patches (*.patch), modules (*.ko) and module sources
+	(*.c), by the kernel's rules and more (kfunc classification, verdicts
+	for replaceables a module or livepatch adds).
+
+catalog.py
+	Generates the "Catalog of replaceables" section of
+	Documentation/trace/oqueue.rst: every replaceable and arg-rewritable
+	of the tree, with its purpose and context from the comment at its
+	definition and check-reach.py's verdicts over BUILD.
+
+untagged-writer.py
+	Best-effort text check that direct writes to a declared set happen
+	only in functions tagged ZAPOS_WRITES for that set. Its findings are
+	leads, many of them name collisions, and the unchanged tree has many:
+	compare its output before and after a change rather than use its exit
+	status.
+
+barriers.txt
+	The cut set: functions the reachability walk does not enter, for
+	the replacement and order rules (instrumentation, RCU, printk,
+	allocation, wakeups, I/O sleeps, timers, signals, deferred work).
+
+indirect.txt
+	Reviewed indirect and static call sites: their targets, or "-" for a
+	site reviewed to reach no code that writes a ZAPOS set. Any other
+	indirect call fails closed (the pseudo-set unresolved_indirect).
+
+order-allow.txt
+	Reviewed exceptions to the order rule: an arg-rewriter of an
+	arg-rewritable, or the action of a replaceable of actions, that may
+	reach a given ZAPOS_ORDER_SEMANTICORDER set. Empty unless reviewed.
+
+test-reach.py, test-check.py
+	Self-tests of reach.py/check-reach.py and of check.py on a toy kernel
+	compiled with gcc -fcallgraph-info. Run them after changing the tools.

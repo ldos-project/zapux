@@ -1,0 +1,13 @@
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_sample.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_prefetch.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_prefetch_pace.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_passthrough.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_perturb.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_lru_identity.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_lru_s3fifo.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_observe_modes.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_sched_policy.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_arg_rewriter.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_guard_watchdog.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_transition.o
+obj-$(CONFIG_SAMPLE_OQUEUE) += oqueue_app_signal.o

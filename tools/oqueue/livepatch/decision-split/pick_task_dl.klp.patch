@@ -1,0 +1,72 @@
+Decision split of pick_task_dl() (kernel/sched/deadline.c) for eBPF
+replacements. The built-in replaceable pick_task_dl also stops a dl server
+that has no task (dl_server_stop() -> __dequeue_dl_entity(), the protected
+set sched_dl_nr), so the ZAPOS reachability rule refuses eBPF replacements
+of it. This livepatch adds the replaceable sched_pick_dl_decision(rq), the
+decision alone: the -deadline entity (task or server) @rq runs next, or
+NULL to let lower classes run (by default the earliest-deadline entity,
+NULL if none is runnable). The kernel applies it in __pick_task_dl(): it
+rejects an entity not queued on @rq (a kernel reject; the default's entity
+is taken), runs a task entity, asks a server for its task, and stops a
+server that has none and decides again. The choice among queued entities
+alone is already the built-in replaceable pick_next_dl_entity (allowed);
+this adds declining the pick (e1 row 200's policy). An eBPF policy
+replaces sched_pick_dl_decision (struct
+oqueue_replacement_sched_pick_dl_decision,
+struct sched_dl_entity *replace(struct rq *)); it is called with the
+runqueue locked and interrupts disabled and must not sleep.
+Build and load: tools/oqueue/livepatch/build.sh <this patch>.
+
+diff --git a/kernel/sched/deadline.c b/kernel/sched/deadline.c
+index d9e9531f031b..c33b0630fb09 100644
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -2615,6 +2615,25 @@ ZAPOS_REPLACEABLE_FN(static, pick_next_dl_entity, struct sched_dl_entity *,
+ 	return __node_2_dle(left);
+ }
+ 
++/*
++ * Replaceable: the -deadline entity, task or server, that @rq runs next,
++ * or NULL to let lower classes run. The decision of pick_task_dl(),
++ * without its effects: by default the earliest-deadline entity, NULL if
++ * no -deadline entity is runnable. The kernel then runs the entity's task
++ * or asks the server for one, stopping a server that has none and asking
++ * again. Called with the runqueue locked and interrupts disabled:
++ * replacements must not sleep. An entity not queued on @rq is rejected and
++ * the default's taken.
++ */
++ZAPOS_REPLACEABLE_FN(static, sched_pick_dl_decision, struct sched_dl_entity *,
++		     struct rq *, rq)
++{
++	if (!sched_dl_runnable(rq))
++		return NULL;
++
++	return pick_next_dl_entity(&rq->dl);
++}
++
+ /*
+  * __pick_next_task_dl - Helper to pick the next -deadline task to run.
+  * @rq: The runqueue to pick the next task from.
+@@ -2622,16 +2641,17 @@ ZAPOS_REPLACEABLE_FN(static, pick_next_dl_entity, struct sched_dl_entity *,
+ static struct task_struct *__pick_task_dl(struct rq *rq, struct rq_flags *rf)
+ {
+ 	struct sched_dl_entity *dl_se;
+-	struct dl_rq *dl_rq = &rq->dl;
+ 	struct task_struct *p;
+ 
+ again:
+-	if (!sched_dl_runnable(rq))
++	dl_se = sched_pick_dl_decision(rq);
++	if (dl_se && (!on_dl_rq(dl_se) || rq_of_dl_se(dl_se) != rq)) {
++		OQUEUE_KREJECT(sched_pick_dl_decision);
++		dl_se = oqueue_replaceable_sched_pick_dl_decision(rq);
++	}
++	if (!dl_se)
+ 		return NULL;
+ 
+-	dl_se = pick_next_dl_entity(dl_rq);
+-	WARN_ON_ONCE(!dl_se);
+-
+ 	if (dl_server(dl_se)) {
+ 		p = dl_se->server_pick_task(dl_se, rf);
+ 		if (!p) {

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config ZAPOS
+	bool "ZAPOS tags: classified kernel structures and their recovery"
+	depends on OQUEUE_FPROBE && MMU
+	select OQUEUE_REBUILD
+	default y
+	help
+	  Lists the ZAPOS sets (protected, reconstructible, cache) and their
+	  ZAPOS_WRITES tags (<linux/zapos.h>) in debugfs zapos/, checks them
+	  at boot, and recovers the sets a revoked policy could have
+	  written: rebuilds reconstructible sets, purges caches and
+	  re-sorts ZAPOS_ORDER_DERIVED sets. Keeps the registry of
+	  decision-derived caches (ZAPOS_DERIVED) and configuration values
+	  (ZAPOS_CONFIG) that the forced reset recomputes.
+
+config ZAPOS_REACH
+	bool "ZAPOS reachability table: refuse eBPF replacements that reach protected sets"
+	depends on ZAPOS && CC_IS_GCC && $(cc-option,-fcallgraph-info)
+	default y
+	help
+	  Compiles the kernel with -fcallgraph-info and, when vmlinux is
+	  linked, computes from the call graph and the ZAPOS_WRITES tags the
+	  ZAPOS sets every function writes, directly or through its callees
+	  (scripts/zapos/reach.py), and links that table into vmlinux
+	  (<linux/zapos_reach.h>, debugfs zapos/reach). An eBPF replacement of a
+	  replaceable whose default reaches a protected or SEMANTICORDER set,
+	  and an eBPF arg-rewriter or action that reaches a SEMANTICORDER
+	  set, are then refused at attach time. Adds a .ci file per object
+	  and some seconds to each link of vmlinux.
+
+	  Without it, nothing is known about any function, and eBPF
+	  replacements and arg-rewriters are refused everywhere.
+
+config ZAPOS_TEST
+	bool "Test-only: replaceables the ZAPOS reachability check must refuse"
+	depends on ZAPOS && OQUEUE_FPROBE
+	default n
+	help
+	  Builds a protected set and the replaceables
+	  tools/oqueue/vm-test/zapos-reach.sh attaches eBPF replacements to:
+	  zapos_test_direct writes the set, zapos_test_indirect calls a
+	  function that calls its writer (in another translation unit),
+	  zapos_test_free reaches no set, zapos_test_act is a replaceable of
+	  actions whose action is applied by the kernel,
+	  zapos_test_unresolved calls through an unreviewed function pointer
+	  (fails closed) and zapos_test_reviewed through one that
+	  scripts/zapos/indirect.txt reviews; for the order rule,
+	  zapos_test_fifo_add writes a SEMANTICORDER cache,
+	  zapos_test_act_fifo is a replaceable of actions whose action
+	  writes it, and zapos_test_sort writes a ZAPOS_ORDER_DERIVED set.
+	  Also the kfuncs
+	  bpf_zapos_test_store(), which writes the protected set, and
+	  bpf_zapos_test_store_trusted(), a KF_ZAPOS_TRUSTED one.
+
+	  If unsure, say N.
